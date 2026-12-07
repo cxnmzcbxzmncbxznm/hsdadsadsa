@@ -2129,8 +2129,7 @@ local function synsaveinstance(CustomOptions, CustomOptions2)
 
 	local currentstr, currentsize, totalsize, chunks = "", 0, 0, table.create(1)
 	local savebuffer, savebuffer_size = {}, 1
-	local header =
-		'<!-- Decompiled by ViciousVault (Join to Copy Games) https://discord.com/invite/C3ekgzuxFy --><roblox version="4">'
+	local header = '<roblox version="4">'
 
 	local StatusText
 
@@ -2174,7 +2173,7 @@ local function synsaveinstance(CustomOptions, CustomOptions2)
 		AntiIdle = true,
 		Anonymous = false,
 		ReadMe = true,
-        WatermarkGui = true,
+        WatermarkGui = false,
 		FilePath = false,
 		AvoidFileOverwrite = true,
 		Object = false,
@@ -3388,9 +3387,8 @@ local function synsaveinstance(CustomOptions, CustomOptions2)
 											end
 										end
 
-										value = "-- Decompiled by ViciousVault (Join to Copy Games) https://discord.com/invite/C3ekgzuxFy\n\n"
-											.. (hasLinkedSource and "-- Original Source: https://assetdelivery.roblox.com/v1/asset/?" .. (LinkedSource_type or "id") .. "=" .. (LinkedSource or LinkedSource_Url) .. "\n\n" or "")
-											.. value
+value = (hasLinkedSource and "-- Original Source: https://assetdelivery.roblox.com/v1/asset/?" .. (LinkedSource_type or "id") .. "=" .. (LinkedSource or LinkedSource_Url) .. "\n\n" or "")
+    .. value
 									end
 								end
 								value = XML_Descriptors.__PROTECTEDSTRING(value)
