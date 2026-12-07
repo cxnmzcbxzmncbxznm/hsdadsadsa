@@ -42,9 +42,9 @@ local function v21()
 end;
 local v22 = {
 	use_proto_debugnames = true, 
-	show_proto_line_defined = true, 
-	show_proto_upvalues = true, 
-	show_proto_constants = true, 
+	show_proto_line_defined = false, 
+	show_proto_upvalues = false, 
+	show_proto_constants = false, 
 	inline_table_initialization = true, 
 	table_string_key_shortening = true, 
 	table_dict_key_semicolons = true, 
@@ -59,7 +59,7 @@ local v22 = {
 	smart_var_level = 3, 
 	smart_var_usage_analysis = true, 
 	smart_var_extensive_prefixes = false, 
-	mark_upvalues = "extra", 
+	mark_upvalues = false, 
 	mark_setglobal = true, 
 	mark_reads_and_writes = false, 
 	minify_if_statements = true, 
@@ -3821,11 +3821,7 @@ local function v4318(v1125, v1126)
 	end;
 	l_prefix_information_0 = l_prefix_information_1;
 	if string.byte(v1125, 1, 1) == 0 then
-		local v1136 = ("-- Decompiled with Konstant%*, a fast Luau decompiler made in Luau by plusgiant5\n"):format("2.1");
-		if type(v1125) ~= "string" and l_getscripthash_0 then
-			v1136 = v1136 .. ("-- Script hash: %*\n"):format((string.upper(l_getscripthash_0(v1125))));
-		end;
-		return (((v1136 .. ("-- Decompiled on %*\n"):format((os.date("%Y-%m-%d %H:%M:%S")))) .. ("-- Time taken: %* seconds\n"):format((string.format("%.6f", l_clock_0() - v1127)))) .. "\n-- Target script didn't compile. Compilation error below:\n") .. "--[[\n" .. string.sub(v1125, 2, #v1125) .. "\n]]";
+		return "-- Target script didn't compile. Compilation error below:\n--[[\n" .. string.sub(v1125, 2, #v1125) .. "\n]]";
 	else
 		local v1137, v1138, _, v1140 = v296(v1125);
 		v299 = v1138;
@@ -8888,7 +8884,11 @@ local function v4318(v1125, v1126)
 							if v2714 == 1 and not v1389[v2712] then
 								local range = {beginning = v2712, ending = v2712};
 								local names = v1486({var_reg_range = range});
-								names[1].attributes.no_inline = true;
+								local functionExpr = v2715.func;
+								local constructors = {Vector2 = true, Vector3 = true, Color3 = true, UDim = true, UDim2 = true, CFrame = true};
+								local constructor = functionExpr and functionExpr.t == "constant index" and functionExpr.table;
+								local pureConstructor = constructor and constructor.t == "global" and constructor.name and constructors[constructor.name.value];
+								names[1].attributes.no_inline = not pureConstructor;
 								v1417(range, v2715, names);
 							end;
 							return;
@@ -9766,14 +9766,6 @@ local function v4318(v1125, v1126)
 						v1520();
 					end, 
 					NOP = function(_)
-						local v2998 = v1203[#v1203];
-						if v2998 and v2998.t == "comment" and string.sub(v2998.text, 1, 5) == "<NOP>" then
-							v2998.stack = v2998.stack + 1;
-							v2998.text = "<NOP>" .. " (x" .. v2998.stack .. ")";
-						else
-							v1363 = v1205("<NOP>");
-							v1365();
-						end;
 						v1520();
 					end, 
 					COVERAGE = function(_)
@@ -13771,11 +13763,7 @@ local function v4318(v1125, v1126)
 			end;
 			v1128:end_benchmark("Smart Naming");
 			v1128:start_benchmark("Global AST To String");
-			local v3915 = ("-- Decompiled with Konstant V%*, a fast Luau decompiler made in Luau by plusgiant5\n"):format("2.1");
-			if type(v1125) ~= "string" and l_getscripthash_0 then
-				v3915 = v3915 .. ("-- Script hash: %*\n"):format((string.upper(l_getscripthash_0(v1125))));
-			end;
-			v3915 = (v3915 .. ("-- Decompiled on %*\n"):format((os.date("%Y-%m-%d %H:%M:%S")))) .. ("-- Luau version %*%*\n"):format(string.byte(v1125, 1, 1), if v1140 then (", Types version %*"):format(v1140) else "");
+			local v3915 = "";
 			local v3916 = if v1129.spaces_in_indentation then string.rep(" ", v1129.spaces_in_indentation) else string.char(9);
 			local function v3918(v3917)
 				return string.rep(v3916, #v3917 / #v3916 + 1);
@@ -14978,7 +14966,6 @@ local function v4318(v1125, v1126)
 				table.insert(v3922, l_v4264_0, v4265);
 				v4264 = v4264 + 1;
 			end;
-			v4267((("-- Time taken: %* seconds\n"):format((string.format("%.6f", v4263)))));
 			if #v1142 > 0 then
 				v4267("\n");
 				local v4268 = {};
