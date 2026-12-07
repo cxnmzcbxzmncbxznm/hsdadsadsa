@@ -1,9 +1,9 @@
 --!native
 --!optimize 2
 --!divine-intellect
--- https://discord.com/invite/C3ekgzuxFy
+-- gfdsgsfd
 
-local konstantdecompiler = loadstring(game:HttpGet('https://raw.githubusercontent.com/verysigmapro/UniversalSynSaveInstance-With-Save-Terrain/refs/heads/main/konstantdecompiler.lua'))()
+local konstantdecompiler = loadstring(game:HttpGet('https://raw.githubusercontent.com/cxnmzcbxzmncbxznm/hsdadsadsa/refs/heads/main/asd.luau'))()
 
 local game = game
 local pcall = pcall
