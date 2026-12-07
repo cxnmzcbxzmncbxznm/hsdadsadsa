@@ -3,7 +3,8 @@
 --!divine-intellect
 -- gfdsgsfd
 
--- Embedded decompiler build e33ce479cc2e7b25. No decompiler download is needed.
+-- Embedded decompiler build fe4ac970106d3396. No decompiler download is needed.
+-- Saver build 7159f80b85c316e4.
 local konstantdecompiler = (function()
 -- test
 local l_select_0 = select;
@@ -4990,7 +4991,7 @@ local function v4318(v1125, v1126)
 							end;
 							if v1508.predef then
 								local range = v1508.var_reg_range;
-								local initializer = if range.beginning == range.ending then v1355[range.beginning] else nil;
+								local initializer = if range.beginning == range.ending then (if v1389[range.beginning] then v1388(range.beginning,v1389[range.beginning]) else v1355[range.beginning]) else nil;
 								v1417(range, initializer or v1375(nil, (v1283(true))), v1512);
 							else
 								v1425(v1508.var_reg_range, v1512);
@@ -5013,7 +5014,7 @@ local function v4318(v1125, v1126)
 								continue;
 							end;
 							local range = v1519.var_reg_range;
-							local initializer = if range.beginning == range.ending then v1355[range.beginning] else nil;
+							local initializer = if range.beginning == range.ending then (if v1389[range.beginning] then v1388(range.beginning,v1389[range.beginning]) else v1355[range.beginning]) else nil;
 							v1417(range, initializer or v1375(nil, (v1283(true))), (v1486(v1519)));
 						else
 							v1371(l_prefix_warning_1 .. ": Skipped task `" .. v1519.type .. "` above");
@@ -10585,7 +10586,7 @@ local function v4318(v1125, v1126)
 									break;
 								end;
 							end;
-							local v3116 = v3014(v3071, l_data_7.condition, v3112, true);
+							local v3116 = v3014(v3071, l_data_7.condition, v3112, true, l_data_7.condition.type == "and");
 							local v3117 = {};
 							local bindingsBeforeBranch = table.clone(v1389);
 							local valuesBeforeBranch = table.clone(v1355);
@@ -10711,7 +10712,7 @@ local function v4318(v1125, v1126)
 						v1350 = v1350 - 1;
 					end;
 				end;
-				v3014 = function(v3126, v3127, v3128, v3129)
+				v3014 = function(v3126, v3127, v3128, v3129, preferNested)
 					if v3127.type == "reg" then
 						assert(v3127.code);
 						assert(type(v3127.lhs) == "number");
@@ -10753,7 +10754,8 @@ local function v4318(v1125, v1126)
 							end;
 						end;
 						if not v3129 and v3130 < #v1203 and v3131 ~= v1203[#v1203] then
-							if v3128 then
+							local stopIndex = v1869[v1364[v3127.code].index].index;
+							if v3128 or (preferNested and not (v1338[v1346] and v1338[v1346][stopIndex])) then
 								markConditionStop(v1346, v1869[v1364[v3127.code].index].index);
 							else
 								local v3138 = {};
@@ -10836,7 +10838,7 @@ local function v4318(v1125, v1126)
 						v3148 = v3150;
 						error("messgage");
 					else
-						v3148 = if l_lhs_3.is_full_condition_t then v3014(v3126, l_lhs_3, v3128, v3129) else l_lhs_3;
+						v3148 = if l_lhs_3.is_full_condition_t then v3014(v3126, l_lhs_3, v3128, v3129, preferNested) else l_lhs_3;
 					end;
 					v3127.lhs = v3148;
 					local v3152 = nil;
@@ -10862,7 +10864,7 @@ local function v4318(v1125, v1126)
 							v3152 = v3154;
 							error("messagee");
 						else
-							v3152 = if l_rhs_5.is_full_condition_t then v3014(v3126, l_rhs_5, v3128) else l_rhs_5;
+							v3152 = if l_rhs_5.is_full_condition_t then v3014(v3126, l_rhs_5, v3128, nil, preferNested) else l_rhs_5;
 						end;
 					end;
 					if v3127.type ~= "reg" then
@@ -10903,6 +10905,8 @@ local function v4318(v1125, v1126)
 							for _, branch in ipairs(statement.elseifs or {}) do
 								if branch.pass then collectScopes(branch.pass, lines, statement); end;
 							end;
+						elseif statement.t == "define function" and statement.func.line_defined == -1 then
+							collectScopes(statement.func.ast,lines,statement);
 						elseif statement.code then
 							collectScopes(statement.code, lines, statement);
 						end;
@@ -10925,7 +10929,8 @@ local function v4318(v1125, v1126)
 						if readScope and (readScope == v1203 or scopeParents[readScope]) then
 							while targetScope and not isWithin(readScope, targetScope) do
 								local owner = scopeOwners[targetScope];
-								if not owner or (owner.t ~= "if" and owner.t ~= "for" and owner.t ~= "while" and owner.t ~= "repeat") then break; end;
+								local generatedHelper = owner and owner.t == "define function" and owner.func.line_defined == -1;
+								if not owner or (not generatedHelper and owner.t ~= "if" and owner.t ~= "for" and owner.t ~= "while" and owner.t ~= "repeat") then break; end;
 								targetScope = scopeParents[targetScope];
 							end;
 						end;
@@ -14233,6 +14238,10 @@ local function v4318(v1125, v1126)
 				return string.rep(v3916, #v3917 / #v3916 + 1);
 			end;
 			local v3919 = nil;
+			local function prefixNeedsParentheses(expression)
+				while expression.t == "name" and expression.name.override_expr do expression = expression.name.override_expr end;
+				return expression.t == "nil" or expression.t == "boolean" or expression.t == "new table" or expression.t == "function" or (expression.t == "constant" and expression.const.type ~= 4) or (expression.precedence or -100) >= 0;
+			end;
 			local v3920 = nil;
 			local v3921 = nil;
 			local v3922 = {};
@@ -14401,8 +14410,10 @@ local function v4318(v1125, v1126)
 				nothing = function(_, _)
 					error("Shouldn't happen !!!!!!!!!!");
 				end, 
-				comment = function(v3993, _)
-					v3915 = v3915 .. "-- " .. v3993.text;
+				comment = function(v3993, indentation)
+					local comment = string.gsub(v3993.text,"\r\n","\n");
+					comment = string.gsub(comment,"\r","\n");
+					v3915 = v3915 .. "-- " .. string.gsub(comment,"\n","\n" .. (indentation or "") .. "-- ");
 				end, 
 				["break"] = function(_, _)
 					v3915 = v3915 .. "break";
@@ -14607,7 +14618,7 @@ local function v4318(v1125, v1126)
 						end;
 					end;
 					local l_l_func_1_0 = l_func_1;
-					if l_l_func_1_0.t == "constant index" then
+					if l_l_func_1_0.t == "constant index" and l_l_func_1_0.namecall and l_l_func_1_0.index.type == 3 and l_l_func_1_0.index.value == "format" then
 						l_func_1 = l_l_func_1_0.table;
 						if l_func_1.t == "constant" then
 							local l_const_14 = l_func_1.const;
@@ -14672,7 +14683,7 @@ local function v4318(v1125, v1126)
 							v4060 = l_l_func_1_0.t == "constant" and l_l_func_1_0.const.type ~= 4 or (l_l_func_1_0 and l_l_func_1_0.precedence or -100) >= 0;
 						end;
 					end;
-					l_func_1(l_l_l_func_1_0_0, l_v4040_0, v4060);
+					l_func_1(l_l_l_func_1_0_0, l_v4040_0, v4060 or prefixNeedsParentheses(l_l_func_1_0));
 					if v4039.namecall_method then
 						v3915 = v3915 .. ":" .. v4039.namecall_method .. "(";
 					else
@@ -14814,7 +14825,7 @@ local function v4318(v1125, v1126)
 						end;
 					end;
 					local l_l_table_2_0 = l_table_2;
-					v3919(l_l_table_2_0, v4089, l_l_table_2_0.t == "new table");
+					v3919(l_l_table_2_0, v4089, prefixNeedsParentheses(l_l_table_2_0));
 					if v4088.key.t == "constant" and v4088.key.const.type == 3 and v538(v4088.key.const.value) then
 						v3915 = v3915 .. "." .. v4088.key.const.value .. " ";
 					else
@@ -15017,7 +15028,7 @@ local function v4318(v1125, v1126)
 				end, 
 				call = v4105.call, 
 				["constant index"] = function(v4136, v4137)
-					v3919(v4136.table, v4137);
+					v3919(v4136.table, v4137, prefixNeedsParentheses(v4136.table));
 					if v4136.index.type == 3 and v538(v4136.index.value) then
 						if v4136.namecall then
 							v3915 = v3915 .. ":" .. v4136.index.value;
@@ -15297,7 +15308,7 @@ local function v4318(v1125, v1126)
 					if l_l_table_3_0.t ~= "new table" then
 						v4235 = (l_l_table_3_0 and l_l_table_3_0.precedence or -100) >= 0;
 					end;
-					l_table_3(l_l_l_table_3_0_0, l_v4229_0, v4235);
+					l_table_3(l_l_l_table_3_0_0, l_v4229_0, v4235 or prefixNeedsParentheses(l_l_table_3_0));
 					if v4228.index.t == "constant" and v4228.index.const.type == 3 and v538(v4228.index.const.value) then
 						v3915 = v3915 .. "." .. v4228.index.const.value;
 						return;
@@ -15617,6 +15628,9 @@ local function v4318(v1125, v1126)
 		v16 = "vanilla";
 		local v4335 = v4333(v4334);
 		local l_v551_0 = v551;
+		-- Failure scores cannot be negative. A zero-score vanilla result wins
+		-- every comparison below unless the existing unknown-opcode tie rule applies.
+		if l_v551_0 == 0 and not string.match(v4335,"Unknown opcode") then return v4335 end;
 		v16 = "mul227";
 		local v4337 = v4333(v4334);
 		local l_v551_1 = v551;
@@ -15672,23 +15686,23 @@ local function v4318(v1125, v1126)
 end)()
 
 local function scanServerReferences(source)
+    if not source:find('ServerStorage',1,true) and not source:find('ServerScriptService',1,true) then return {} end
     local tokens = {}
     local offset = 1
     while offset <= #source do
-        local rest = source:sub(offset)
-        local comment = rest:sub(1, 2) == '--'
+        local comment = source:sub(offset, offset+1) == '--'
         local longStart = if comment then 3 else 1
-        local equals = rest:sub(longStart):match('^%[(=*)%[')
+        local equals = source:match('^%[(=*)%[', offset+longStart-1)
         if equals then
             local closing = ']' .. equals .. ']'
             local close = source:find(closing, offset + longStart + #equals + 1, true)
             offset = if close then close + #closing else #source + 1
         elseif comment then
             offset = source:find('\n', offset, true) or (#source + 1)
-        elseif rest:match('^%s') then
+        elseif source:match('^%s',offset) then
             offset += 1
-        elseif rest:sub(1,1) == '"' or rest:sub(1,1) == "'" then
-            local quote = rest:sub(1,1)
+        elseif source:sub(offset,offset) == '"' or source:sub(offset,offset) == "'" then
+            local quote = source:sub(offset,offset)
             local cursor = offset + 1
             local value = ''
             while cursor <= #source and source:sub(cursor,cursor) ~= quote do
@@ -15703,8 +15717,8 @@ local function scanServerReferences(source)
             table.insert(tokens, {kind='string', value=value})
             offset = cursor + 1
         else
-            local name = rest:match('^[%a_][%w_]*')
-            table.insert(tokens, {kind=if name then 'name' else 'symbol', value=name or rest:sub(1,1)})
+            local name = source:match('^[%a_][%w_]*',offset)
+            table.insert(tokens, {kind=if name then 'name' else 'symbol', value=name or source:sub(offset,offset)})
             offset += if name then #name else 1
         end
     end
@@ -18291,7 +18305,7 @@ local function synsaveinstance(CustomOptions, CustomOptions2)
 	local IgnoreSharedStrings = OPTIONS.IgnoreSharedStrings
 	local SharedStringOverwrite = OPTIONS.SharedStringOverwrite
 
-	local cacheName = if OPTIONS.usekonstantdecompiler then "KonstantV14Cache_e33ce479cc2e7b25" else "scriptcache"
+	local cacheName = if OPTIONS.usekonstantdecompiler then "KonstantV14Cache_fe4ac970106d3396" else "scriptcache"
 	local ldeccache = GLOBAL_ENV[cacheName]
 
 	local DecompileIgnoring, ToSaveList, ldecompile, placename, elapse_t, SaveNotCreatableWillBeEnabled, RecoveredScripts
@@ -18557,29 +18571,22 @@ local function synsaveinstance(CustomOptions, CustomOptions2)
 			return pcall(f, script)
 		end or function(script) -- TODO Ideally use ... (vararg) instead of `script` in case this is reused for something other than `decompile` & `getscriptbytecode`
 			local thread = coroutine.running()
-			local timeoutThread, isCancelled
-
-			timeoutThread = task.delay(timeout, function()
-				isCancelled = true -- TODO task.cancel
-				coroutine.resume(thread, nil, timeout_ret)
-			end)
-
+			local timeoutThread, completed, waiting
+			local resultStatus, resultValue
+			local function finish(ok, value)
+				if completed then return end
+				completed = true
+				resultStatus, resultValue = ok, value
+				if timeoutThread and timeoutThread ~= coroutine.running() then task.cancel(timeoutThread) end
+				if waiting then coroutine.resume(thread, ok, value) end
+			end
+			timeoutThread = task.delay(timeout, function() finish(nil, timeout_ret) end)
 			task.spawn(function()
-				local ok, result = pcall(f, script)
-
-				if isCancelled then
-					return
-				end
-
-				task.cancel(timeoutThread)
-
-				while coroutine.status(thread) ~= "suspended" do
-					task.wait()
-				end
-
-				coroutine.resume(thread, ok, result)
+				local ok, value = pcall(f, script)
+				finish(ok, value)
 			end)
-
+			if completed then return resultStatus, resultValue end
+			waiting = true
 			return coroutine.yield()
 		end
 	end
