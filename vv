@@ -3,7 +3,7 @@
 --!divine-intellect
 -- gfdsgsfd
 
--- Embedded decompiler build f539a1aef4f3a70f. No decompiler download is needed.
+-- Embedded decompiler build e33ce479cc2e7b25. No decompiler download is needed.
 local konstantdecompiler = (function()
 -- test
 local l_select_0 = select;
@@ -10885,6 +10885,8 @@ local function v4318(v1125, v1126)
 					end;
 				end;
 				v3070(v1203, v1872());
+				do
+				local function repairVariableScopes()
 				-- A register can remain live after the branch that first assigned it.
 				-- Keep its declaration in the shared enclosing scope, while leaving
 				-- the assignment in the branch so evaluation stays conditional.
@@ -10941,6 +10943,9 @@ local function v4318(v1125, v1126)
 						variable.attributes.no_inline = true;
 						declaration.t, declaration.name, declaration.names = "set variable", variable, nil;
 					end;
+				end;
+				end;
+				repairVariableScopes();
 				end;
 				for _, v3157 in l_constants_1 do
 					if v3157.type == 4 and type(v3157.value) == "number" then
@@ -18286,7 +18291,7 @@ local function synsaveinstance(CustomOptions, CustomOptions2)
 	local IgnoreSharedStrings = OPTIONS.IgnoreSharedStrings
 	local SharedStringOverwrite = OPTIONS.SharedStringOverwrite
 
-	local cacheName = if OPTIONS.usekonstantdecompiler then "KonstantV14Cache_f539a1aef4f3a70f" else "scriptcache"
+	local cacheName = if OPTIONS.usekonstantdecompiler then "KonstantV14Cache_e33ce479cc2e7b25" else "scriptcache"
 	local ldeccache = GLOBAL_ENV[cacheName]
 
 	local DecompileIgnoring, ToSaveList, ldecompile, placename, elapse_t, SaveNotCreatableWillBeEnabled, RecoveredScripts
