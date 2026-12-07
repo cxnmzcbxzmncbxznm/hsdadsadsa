@@ -456,7 +456,7 @@ local v189 = nil;
 local function v212(v190)
 	v21();
 	local v191 = nil;
-	if v190 >= 4 and v190 <= 6 then
+	if v190 >= 4 and v190 <= 14 then
 		local v192 = {
 			opname = "DEP_JUMPIFEQK", 
 			aux = false
@@ -806,6 +806,34 @@ local function v212(v190)
 				aux = false
 			}, 
 			{
+				opname = "GETUDATAKS",
+				aux = true
+			},
+			{
+				opname = "SETUDATAKS",
+				aux = true
+			},
+			{
+				opname = "NAMECALLUDATA",
+				aux = true
+			},
+			{
+				opname = "NEWCLASSMEMBER",
+				aux = true
+			},
+			{
+				opname = "CALLFB",
+				aux = true
+			},
+			{
+				opname = "CMPPROTO",
+				aux = true
+			},
+			{
+				opname = "FASTPCALL",
+				aux = false
+			},
+			{
 				opname = "COUNT", 
 				aux = false
 			}
@@ -1020,6 +1048,35 @@ local function _(v223, v224)
 		return v223;
 	end;
 end;
+-- Normalize optimization instructions while retaining every word offset.
+-- The fallback CALL sequence expresses FASTPCALL's protected-call semantics.
+local function normalizeModernInstructions(code, count)
+	local aliases = {GETUDATAKS = "GETTABLEKS", SETUDATAKS = "SETTABLEKS", NAMECALLUDATA = "NAMECALL"};
+	local pc = 1;
+	while pc <= count do
+		local instruction = code[pc];
+		local definition = v181[bit32.band(instruction, 255)];
+		assert(definition and definition.opname ~= "COUNT", "Unknown opcode at word " .. (pc - 1));
+		local size = definition.size;
+		assert(pc + size - 1 <= count, "Truncated instruction at word " .. (pc - 1));
+		local alias = aliases[definition.opname];
+		if alias then
+			code[pc] = bit32.bor(bit32.band(instruction, 0xffffff00), v180[alias].opcode);
+			code[pc + 1] = bit32.band(code[pc + 1], 0xffff);
+		elseif definition.opname == "CALLFB" then
+			code[pc] = bit32.bor(bit32.band(instruction, 0xffffff00), v180.CALL.opcode);
+			code[pc + 1] = v180.NOP.opcode;
+		elseif definition.opname == "FASTPCALL" then
+			local target = pc + 1 + bit32.rshift(instruction, 24);
+			local call = target <= count and v181[bit32.band(code[target], 255)];
+			assert(call and (call.opname == "CALL" or call.opname == "CALLFB"), "Invalid FASTPCALL fallback target");
+			code[pc] = v180.NOP.opcode;
+		elseif definition.opname == "CMPPROTO" or definition.opname == "NEWCLASSMEMBER" then
+			error("Unsupported instruction semantics: " .. definition.opname .. " at word " .. (pc - 1));
+		end;
+		pc = pc + size;
+	end;
+end;
 local function v296(v226)
 	local v227 = nil;
 	v227 = if type(v226) == "buffer" then v226 else buffer.fromstring(v226);
@@ -1035,7 +1092,9 @@ local function v296(v226)
 		local v232 = 0;
 		local v233 = 0;
 		while true do
+			assert(v232 < 35 and v228 < buffer.len(v227), "Invalid or truncated uint32 varint");
 			local v234 = buffer.readu8(v227, v228);
+			assert(v232 ~= 28 or v234 < 16, "uint32 varint overflow");
 			v228 = v228 + 1;
 			v231 = v234;
 			v233 = bit32.bor(v233, (bit32.lshift(bit32.band(v231, 127), v232)));
@@ -1109,6 +1168,12 @@ local function v296(v226)
 	end;
 	for v258 = 1, v256 do
 		local v259 = v248[v258];
+		local protoEnd = nil;
+		if l_v245_0 >= 12 then
+			local protoSize = v235();
+			protoEnd = v228 + protoSize;
+			assert(protoEnd <= buffer.len(v227), "Truncated prototype");
+		end;
 		local v260 = buffer.readu8(v227, v228);
 		v228 = v228 + 1;
 		v259.stack_size = v260;
@@ -1148,6 +1213,9 @@ local function v296(v226)
 			v228 = v228 + 4;
 			v261[v267] = v268;
 		end;
+		if l_v245_0 >= 7 then
+			normalizeModernInstructions(v261, v260);
+		end;
 		v259.code = v261;
 		table.move(v261, 1, #v261, 0, v261);
 		table.remove(v261, #v261);
@@ -1176,13 +1244,21 @@ local function v296(v226)
 					type = 6, 
 					value = v235()
 				};
-			elseif l_v273_0 == 5 then
+			elseif l_v273_0 == 5 or (l_v273_0 == 8 and l_v245_0 >= 7) then
 				v272 = {
 					type = 5, 
-					value = {}
+					value = {},
+					template_entries = {},
+					has_constant_values = l_v273_0 == 8
 				};
 				for _ = 1, v235() do
-					v235();
+					local key = v235();
+					local valueIndex = -1;
+					if l_v273_0 == 8 then
+						valueIndex = buffer.readi32(v227, v228);
+						v228 = v228 + 4;
+					end;
+					table.insert(v272.template_entries, {key = key, value_index = valueIndex});
 				end;
 			elseif l_v273_0 == 4 then
 				v273 = buffer.readu32(v227, v228);
@@ -1204,6 +1280,13 @@ local function v296(v226)
 					type = 0, 
 					value = nil
 				};
+			elseif l_v273_0 == 11 and l_v245_0 >= 13 then
+				local components = {};
+				for component = 1, 4 do
+					components[component] = buffer.readf64(v227, v228);
+					v228 = v228 + 8;
+				end;
+				v272 = {type = 7, value = v14.new(components[1], components[2], components[3]), vector_components = components};
 			elseif l_v273_0 == 7 and l_v245_0 >= 5 then
 				v273 = {
 					type = 7
@@ -1271,10 +1354,46 @@ local function v296(v226)
 		v286 = v295;
 		if v286 > 0 then
 			if v286 == 1 then
-				error("g2 unsupported by deserializer");
+				v259.debug_locals = {};
+				for _ = 1, v235() do
+					local name = v249[v235()];
+					local startpc = v235();
+					local endpc = v235();
+					local register = buffer.readu8(v227, v228);
+					v228 = v228 + 1;
+					table.insert(v259.debug_locals, {name = name, startpc = startpc, endpc = endpc, register = register});
+				end;
+				v259.debug_upvalues = {};
+				for index = 1, v235() do
+					v259.debug_upvalues[index] = v249[v235()];
+				end;
 			else
 				error((("g2 unsupported by deserializer (%*)"):format(v64[v286])));
 			end;
+		end;
+		if l_v245_0 >= 11 then
+			v259.feedback_slots = {};
+			for index = 1, v235() do
+				local kind = buffer.readu8(v227, v228);
+				v228 = v228 + 1;
+				assert(kind == 0 or kind == 1, "Unknown feedback slot type");
+				v259.feedback_slots[index] = {kind = kind, index = v235()};
+			end;
+		end;
+		if protoEnd then
+			-- Cost metadata is a uint64 varint; retain its bytes without rounding.
+			if bit32.band(v259.flags, 8) ~= 0 then
+				local bytes = {};
+				repeat
+					assert(v228 < protoEnd and #bytes < 10, "Invalid prototype cost");
+					local byte = buffer.readu8(v227, v228);
+					v228 = v228 + 1;
+					table.insert(bytes, byte);
+				until byte < 128;
+				v259.cost_bytes = bytes;
+			end;
+			assert(v228 <= protoEnd, "Prototype size mismatch");
+			v228 = protoEnd;
 		end;
 	end;
 	table.move(v248, 1, #v248, 0, v248);
@@ -1903,6 +2022,7 @@ v304 = function(v474)
 		return "\\x" .. v64[v474];
 	end;
 end;
+local instructionRegisterAccess = v460;
 v460 = function(v475, v476, v477)
 	if #v476 == 1 then
 		local v478 = (not (v475 ~= "single char, single quotes") or v475 == "single quotes") and "'" or "\"";
@@ -2227,6 +2347,7 @@ local function v538(v536)
 		end;
 	end;
 end;
+local is_valid_identifier = v538;
 local function v545(v539, v540, v541)
 	if #v539 == 0 then
 		return "";
@@ -2258,7 +2379,16 @@ local function v550(v546, v547, v548)
 		elseif l_type_0 == 3 then
 			return v460(v547 or "double quotes", v546.value, v548);
 		elseif l_type_0 == 7 then
-			return "Vector3.new(" .. v527(v546.value.X, true) .. ", " .. v527(v546.value.Y, true) .. ", " .. v527(v546.value.Z, true) .. ")";
+			local components = v546.vector_components or {v546.value.X, v546.value.Y, v546.value.Z};
+			local values = {};
+			for index = 1, 3 do
+				values[index] = string.format("%.17g", components[index]);
+			end;
+			if components[4] and components[4] ~= 0 then
+				assert(not v28, "Nonzero fourth vector component cannot be represented by Vector3");
+				values[4] = string.format("%.17g", components[4]);
+			end;
+			return (if v28 then "Vector3.new(" else "vector.create(") .. table.concat(values, ", ") .. ")";
 		elseif l_type_0 == 4 then
 			return "<IMPORT>";
 		elseif l_type_0 == 0 then
@@ -4542,6 +4672,13 @@ local function v4318(v1125, v1126)
 					local v1469 = {};
 					local l_v1223_2 = v1223;
 					local v1471 = "var" .. tostring(v1195);
+					local debugName = nil;
+					for _, localInfo in ipairs(v1346.debug_locals or {}) do
+						if localInfo.register == l_beginning_2 and localInfo.startpc <= v1358 + 1 and v1358 < localInfo.endpc and v538(localInfo.name or "") then
+							debugName = localInfo.name;
+						end;
+					end;
+					v1471 = debugName or v1471;
 					local v1472 = v1213[v1471];
 					local l_v1471_0 = v1471;
 					local v1474 = v1472 or 1;
@@ -4553,6 +4690,7 @@ local function v4318(v1125, v1126)
 					local l_l_v1471_0_0 = l_v1471_0;
 					v1195 = v1195 + 1;
 					table.insert(v1465, (l_v1223_2(l_l_v1471_0_0, l_var_reg_range_0, v1469)));
+					v1465[1].attributes.debug_name = debugName;
 					return v1465;
 				else
 					local v1476 = {};
@@ -4690,7 +4828,9 @@ local function v4318(v1125, v1126)
 								end;
 							end;
 							if v1508.predef then
-								v1417(v1508.var_reg_range, v1375(nil, (v1283(true))), v1512);
+								local range = v1508.var_reg_range;
+								local initializer = if range.beginning == range.ending then v1355[range.beginning] else nil;
+								v1417(range, initializer or v1375(nil, (v1283(true))), v1512);
 							else
 								v1425(v1508.var_reg_range, v1512);
 							end;
@@ -4707,7 +4847,9 @@ local function v4318(v1125, v1126)
 				if v1517 then
 					for _, v1519 in ipairs(v1517) do
 						if v1519.type == "defvar" and v1519.predef then
-							v1417(v1519.var_reg_range, v1375(nil, (v1283(true))), (v1486(v1519)));
+							local range = v1519.var_reg_range;
+							local initializer = if range.beginning == range.ending then v1355[range.beginning] else nil;
+							v1417(range, initializer or v1375(nil, (v1283(true))), (v1486(v1519)));
 						else
 							v1371(l_prefix_warning_1 .. ": Skipped task `" .. v1519.type .. "` above");
 						end;
@@ -5427,6 +5569,12 @@ local function v4318(v1125, v1126)
 					local v1783 = "arg" .. tostring(v1207);
 					if v1129.exact_argument_names then
 						v1783 = l_name_6 .. "_" .. v1783;
+					end;
+					for _, localInfo in ipairs(v1722.debug_locals or {}) do
+						if localInfo.register == v1780 and localInfo.startpc == 0 and v538(localInfo.name or "") then
+							v1783 = localInfo.name;
+							break;
+						end;
 					end;
 					local l_v1783_0 = v1783;
 					local v1785 = v1213[l_v1783_0];
@@ -8308,7 +8456,27 @@ local function v4318(v1125, v1126)
 					end, 
 					DUPTABLE = function(v2605)
 						local v2606 = bit32.band(bit32.rshift(v2605, 8), 255);
-						v1516(v2606, v1550(v2606));
+						local templateIndex = bit32.rshift(v2605, 16);
+						local template = l_constants_1[templateIndex];
+						assert(template and template.type == 5, "Invalid DUPTABLE template");
+						local expression = v1550(v2606);
+						if template.has_constant_values then
+							for _, entry in ipairs(template.template_entries) do
+								local keyConstant = l_constants_1[entry.key];
+								assert(keyConstant and (keyConstant.type == 2 or keyConstant.type == 3), "Unsupported table template key");
+								local valueConstant = if entry.value_index >= 0 then l_constants_1[entry.value_index] else {type = 2, value = 0};
+								assert(valueConstant, "Invalid table template value index");
+								assert(valueConstant.type ~= 5 and valueConstant.type ~= 6 and valueConstant.type ~= 4, "Unsupported table template value semantics");
+								local key = v1548(nil, keyConstant);
+								local value = v1548(nil, valueConstant);
+								-- Use expression keys so sparse numeric keys retain their indices.
+								table.insert(expression.initializers_order, key);
+								expression.initializers[key] = value;
+								v1187(expression, key);
+								v1187(expression, value);
+							end;
+						end;
+						v1516(v2606, expression);
 					end, 
 					SETTABLE = function(v2607)
 						local v2608 = bit32.band(bit32.rshift(v2607, 8), 255);
@@ -8710,6 +8878,13 @@ local function v4318(v1125, v1126)
 						end;
 						if v2714 ~= 0 then
 							v1516(v2712, v2715);
+							-- Evaluate single-result calls before later register writes.
+							if v2714 == 1 and not v1389[v2712] then
+								local range = {beginning = v2712, ending = v2712};
+								local names = v1486({var_reg_range = range});
+								names[1].attributes.no_inline = true;
+								v1417(range, v2715, names);
+							end;
 							return;
 						else
 							if v2715.t == "name" then
@@ -10011,6 +10186,44 @@ local function v4318(v1125, v1126)
 								end;
 								local l__visitor_10 = v3072._visitor;
 								assert(l__visitor_10);
+								local loopCode = l__visitor_10.code;
+								if loopCode.opname == "FORNLOOP" then
+									local offset = bit32.rshift(loopCode.inst, 16);
+									if offset >= 32768 then offset = offset - 65536 end;
+									local first = loopCode.code_index + 1 + offset;
+									local pc = first;
+									local writtenBefore = {};
+									while pc < loopCode.code_index do
+										local instruction = l_code_1[pc];
+										local info = v181[bit32.band(instruction, 255)];
+										local target = bit32.band(bit32.rshift(instruction, 8), 255);
+										local source = bit32.band(bit32.rshift(instruction, 16), 255);
+										local initial = v1355[target];
+										if info.opname == "ADD" and target == source and not writtenBefore[target] and initial and initial.t == "constant" and initial.const.type == 2 and not v1389[target] then
+											local range = {beginning = target, ending = target};
+											local names = v1486({var_reg_range = range});
+											names[1].attributes.no_inline = true;
+											v1417(range, initial, names);
+											v1390[target] = true;
+											for taskPc, tasks in pairs(v1357) do
+												if taskPc >= first and taskPc <= loopCode.code_index then
+													for index = #tasks, 1, -1 do
+														local taskInfo = tasks[index];
+														if taskInfo.var_reg_range.beginning == target and taskInfo.var_reg_range.ending == target then table.remove(tasks, index) end;
+													end;
+												end;
+											end;
+										end;
+										local access = instructionRegisterAccess[info.opname];
+										if access then
+											local _, writes = access({inst = instruction, aux = if info.aux then l_code_1[pc + 1] else nil});
+											for _, register in ipairs(writes) do writtenBefore[register] = true end;
+										else
+											writtenBefore[target] = true;
+										end;
+										pc = pc + info.size;
+									end;
+								end;
 								local v3103 = v1280[l__visitor_10.code.code_index];
 								local l_v3081_1 = v3081;
 								table.clear(v3103);
@@ -10070,10 +10283,17 @@ local function v4318(v1125, v1126)
 							local v3116 = v3014(v3071, l_data_7.condition, v3112, true);
 							local v3117 = {};
 							v3070(v3117, v1364[l_data_7.pass], true);
+							local passRegisters = table.clone(v1355);
 							local v3118 = nil;
 							if l_data_7.else_ then
 								v3118 = {};
 								v3070(v3118, v1364[l_data_7.else_], true);
+								for register, passValue in pairs(passRegisters) do
+									local elseValue = v1355[register];
+									if not v1389[register] and passValue.t == "boolean" and elseValue and elseValue.t == "boolean" and passValue.value ~= elseValue.value then
+										v1375(register, if passValue.value then v3116 else v1301(v3116));
+									end;
+								end;
 							end;
 							local v3119 = {
 								t = "if", 
@@ -10623,7 +10843,9 @@ local function v4318(v1125, v1126)
 							if not l_value_3.contributors[l_l_value_2_0] then
 								if l_value_3.t == "constant" then
 									l_key_0 = l_value_3.const;
-									if l_key_0.type == 2 then
+									-- Array syntax is valid only for a contiguous positive prefix.
+									-- Preserve numeric expression keys here, including sparse indices.
+									if l_key_0.type == 2 and l_key_0.value == #l_l_value_2_0.initializers + 1 then
 										local l_value_4 = l_key_0.value;
 										table.insert(l_l_value_2_0.initializers_order, l_value_4);
 										l_l_value_2_0.initializers[l_value_4] = l_l_value_3_0;
@@ -13474,16 +13696,12 @@ local function v4318(v1125, v1126)
 			local l_init_expr_2 = v3899.init_expr
 
 			if l_init_expr_2 then
-				if v1129.smart_var_level > 0 then
+				if v1129.smart_var_level > 0 and not l_attributes_1.debug_name then
 					local v3904 = v3837[l_init_expr_2.t]
 					l_name_16 = v3904 and v3904(v3899, l_init_expr_2, true) or nil or l_name_16
 				end
 
 				if l_name_16 ~= l_l_name_16_0 then
-					function is_valid_identifier(name)
-						return type(name) == "string" and name:match("^[a-zA-Z_][a-zA-Z0-9_]*$") ~= nil
-					end
-
 					if not is_valid_identifier(l_name_16) then
 						l_name_16 = l_l_name_16_0
 					end
@@ -14660,7 +14878,7 @@ local function v4318(v1125, v1126)
 					v3915 = v3915 .. v527(v4237.value);
 					return;
 				elseif l_type_13 == 7 then
-					v3915 = v3915 .. "Vector3.new(" .. v527(v4237.value.X, true) .. ", " .. v527(v4237.value.Y, true) .. ", " .. v527(v4237.value.Z, true) .. ")";
+					v3915 = v3915 .. v550(v4237);
 					return;
 				elseif l_type_13 == 4 then
 					v3919(v4237.value, v4238);
