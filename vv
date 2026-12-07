@@ -2541,9 +2541,9 @@ local function synsaveinstance(CustomOptions, CustomOptions2)
 			placename = FilePath
 		elseif IsModel then
 			placename =
-				sanitizeFileName("ViciousVault - model " .. PlaceName .. " " .. (ToSaveInstance or tmp[1] or game):GetFullName())
+				sanitizeFileName("- model " .. PlaceName .. " " .. (ToSaveInstance or tmp[1] or game):GetFullName())
 		else
-			placename = sanitizeFileName("ViciousVault - place " .. PlaceName)
+			placename = sanitizeFileName(" - place " .. PlaceName)
 		end
 
 		if OPTIONS.AvoidFileOverwrite and isfile then
