@@ -5260,7 +5260,9 @@ local function v4318(v1125, v1126)
 			local function v1715(v1699, v1700, _, v1702)
 				local v1703 = {};
 				local v1704;
-				if v1389[v1699] then
+				if v1702 and v1521 and v1521.pending_func then
+					v1704 = v1521.pending_func;
+				elseif v1389[v1699] then
 					v1704 = v1388(v1699, v1389[v1699]);
 				else
 					local v1705 = v1355[v1699];
@@ -8848,7 +8850,11 @@ local function v4318(v1125, v1126)
 						end;
 						l_l_constants_1_3 = v1555(v2701, v2705, v1521, true);
 						assert(l_l_constants_1_3);
-						v1516(v2701, l_l_constants_1_3);
+						-- NAMECALL prepares a method call; it is not a callable
+						-- method-reference assignment in Luau source.
+						v1521 = table.clone(v1521);
+						v1521.pending_func = l_l_constants_1_3;
+						v1520();
 					end, 
 					RETURN = function(v2708)
 						local v2709 = bit32.band(bit32.rshift(v2708, 8), 255);
