@@ -2163,6 +2163,7 @@ local function synsaveinstance(CustomOptions, CustomOptions2)
 		IgnoreList = { "CoreGui", "CorePackages" },
 
 		ExtraInstances = {},
+		RuntimeGuisToStarterGui = true,
 		NilInstances = false,
 		NilInstancesFixes = {},
 
@@ -3076,6 +3077,43 @@ local function synsaveinstance(CustomOptions, CustomOptions2)
 		return Item
 	end
 
+	local runtimeGuiRoots = {}
+	local runtimeStarterGui
+	local function collectRuntimeGuis(saveList)
+		if not OPTIONS.RuntimeGuisToStarterGui or IsModel or ToSaveInstance then return end
+		local starter = service.StarterGui
+		local candidates = {}
+		local liveNames = {}
+		for _, instance in game:GetDescendants() do
+			if not instance:IsA("LayerCollector") or instance:IsDescendantOf(starter) then continue end
+			local parent = instance.Parent
+			local skip = false
+			while parent and parent ~= game do
+				if parent:IsA("LayerCollector") or parent.ClassName == "CoreGui" or parent.ClassName == "CorePackages" then
+					skip = true
+					break
+				end
+				parent = parent.Parent
+			end
+			if not skip then
+				table.insert(candidates, instance)
+				runtimeGuiRoots[instance] = true
+				liveNames[instance.ClassName .. ":" .. instance.Name] = true
+			end
+		end
+		local children = {}
+		for _, child in starter:GetChildren() do
+			if not child:IsA("LayerCollector") or not liveNames[child.ClassName .. ":" .. child.Name] then
+				table.insert(children, child)
+			end
+		end
+		for _, instance in candidates do table.insert(children, instance) end
+		local override = InstancesOverrides[starter] or {}
+		override.__Children = children
+		InstancesOverrides[starter] = override
+		runtimeStarterGui = starter
+		if not table.find(saveList, starter) then table.insert(saveList, starter) end
+	end
 	local function save_hierarchy(hierarchy)
 		for _, instance in hierarchy do
 			local InstanceOverride, ClassTagOverride, ClassNameOverride
@@ -3430,6 +3468,13 @@ value = (hasLinkedSource and "-- Original Source: https://assetdelivery.roblox.c
 
 			if SkipEntirely ~= false then -- ? We save instance without it's descendants in this case (== false)
 				local Children = InstanceOverride and InstanceOverride.__Children or instance:GetChildren()
+				if runtimeStarterGui and instance ~= runtimeStarterGui then
+					local filtered = {}
+					for _, child in Children do
+						if not runtimeGuiRoots[child] then table.insert(filtered, child) end
+					end
+					Children = filtered
+				end
 
 				if #Children ~= 0 then
 					save_hierarchy(Children)
@@ -3624,6 +3669,7 @@ value = (hasLinkedSource and "-- Original Source: https://assetdelivery.roblox.c
 			end
 		end
 
+		collectRuntimeGuis(ToSaveList)
 		save_hierarchy(ToSaveList)
 
 		if WatermarkGuiInstance then
