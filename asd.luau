@@ -745,7 +745,7 @@ local function v212(v190)
 			}, 
 			{
 				opname = "LOADKX", 
-				aux = false
+				aux = true
 			}, 
 			{
 				opname = "JUMPX", 
@@ -1092,14 +1092,10 @@ local function v296(v226)
 		v228 = v228 + 1;
 		local l_v252_0 = v252;
 		while l_v252_0 ~= 0 do
-			print("IN");
-			local v254 = v235();
-			local v255 = buffer.create(v254);
-			buffer.copy(v255, 0, v227, v228, v254);
-			v228 = v228 + v254;
-			v252 = buffer.tostring(v255);
-			print(v252);
-			v254 = buffer.readu8(v227, v228);
+			-- Type version 3 stores a string-table index, not an inline string.
+			local nameIndex = v235();
+			assert(v249[nameIndex] ~= nil, "Invalid userdata type name index");
+			local v254 = buffer.readu8(v227, v228);
 			v228 = v228 + 1;
 			l_v252_0 = v254;
 		end;
