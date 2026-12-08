@@ -3,8 +3,8 @@
 --!divine-intellect
 -- gfdsgsfd
 
--- Embedded decompiler build 5b6c485115319cb2. No decompiler download is needed.
--- Saver build 6474ab690b435674.
+-- Embedded decompiler build fbeca6b9df578255. No decompiler download is needed.
+-- Saver build 12d3d700c8abf4bf.
 local konstantdecompiler = (function()
 -- test
 local l_select_0 = select;
@@ -4724,6 +4724,13 @@ local function v4318(v1125, v1126)
 							end;
 							v1452 = v1453;
 						end;
+						-- A reference to a bound local is a fresh read, not another
+						-- evaluation of the expression that initialized the local.
+						if v1452.t == "name" then
+							v1452 = v1388(v1451, v1452.name);
+						elseif v1452.t == "constant" or v1452.t == "boolean" or v1452.t == "nil" then
+							v1452 = table.clone(v1452);
+						end;
 						if v1331[v1452] then
 							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
 						else
@@ -4745,6 +4752,11 @@ local function v4318(v1125, v1126)
 								v1457 = v1375(v1455, (v1283(true)));
 							end;
 							v1456 = v1457;
+						end;
+						if v1456.t == "name" then
+							v1456 = v1388(v1455, v1456.name);
+						elseif v1456.t == "constant" or v1456.t == "boolean" or v1456.t == "nil" then
+							v1456 = table.clone(v1456);
 						end;
 						if v1331[v1456] then
 							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
@@ -10628,6 +10640,8 @@ local function v4318(v1125, v1126)
 							local v3118 = nil;
 							if l_data_7.else_ then
 								v3118 = {};
+								v1355 = table.clone(valuesBeforeBranch);
+								v1389 = table.clone(bindingsBeforeBranch);
 								v3070(v3118, v1364[l_data_7.else_], true);
 								local function isLiveAfterBranch(register)
 									local seen = {};
@@ -11866,7 +11880,12 @@ local function v4318(v1125, v1126)
 					elseif l_l_value_6_0.t == "function" then
 						assert(#v3358.names == 1);
 						l_value_6 = v3358.names[1];
-						assert(l_value_6 == l_l_value_6_0.varname);
+						-- An inlined alias can refer to a function owned by another
+						-- binding. Keep the alias name and the function's ownership.
+						if l_value_6 ~= l_l_value_6_0.varname then
+							v3180(l_l_value_6_0);
+							return;
+						end;
 						local l_name_9 = l_l_value_6_0.name;
 						local l_name_10 = l_value_6.name;
 						if not v1206[l_name_10] then
@@ -18394,7 +18413,7 @@ local function synsaveinstance(CustomOptions, CustomOptions2)
 	local IgnoreSharedStrings = OPTIONS.IgnoreSharedStrings
 	local SharedStringOverwrite = OPTIONS.SharedStringOverwrite
 
-	local cacheName = if OPTIONS.usekonstantdecompiler then "KonstantV14Cache_5b6c485115319cb2" else "scriptcache"
+	local cacheName = if OPTIONS.usekonstantdecompiler then "KonstantV14Cache_fbeca6b9df578255" else "scriptcache"
 	local ldeccache = GLOBAL_ENV[cacheName]
 
 	local DecompileIgnoring, ToSaveList, ldecompile, placename, elapse_t, SaveNotCreatableWillBeEnabled, RecoveredScripts
@@ -18729,7 +18748,7 @@ local function synsaveinstance(CustomOptions, CustomOptions2)
 		if #diagnosticCapture.entries == 0 and #diagnosticCapture.unavailable == 0 then return end
 		local path = placename .. ".decompile-diagnostics.json"
 		local ok, reason = pcall(function()
-			local report = {schemaVersion=1,bytecodeEncoding="base64",build="KonstantV14Cache_5b6c485115319cb2",scripts=diagnosticCapture.entries,unavailable=diagnosticCapture.unavailable}
+			local report = {schemaVersion=1,bytecodeEncoding="base64",build="KonstantV14Cache_fbeca6b9df578255",scripts=diagnosticCapture.entries,unavailable=diagnosticCapture.unavailable}
 			writefile(path,service.HttpService:JSONEncode(report))
 		end)
 		if ok then print("Decompiler diagnostics saved: " .. path)
