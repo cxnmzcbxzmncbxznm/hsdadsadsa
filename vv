@@ -3,8 +3,8 @@
 --!divine-intellect
 -- gfdsgsfd
 
--- Embedded decompiler build 4b6774f59f416095. No decompiler download is needed.
--- Saver build b7dd9ab617acf3f7.
+-- Embedded decompiler build a5439e8b0321459f. No decompiler download is needed.
+-- Saver build 535d637f5bbe852c.
 local konstantdecompiler = (function()
 -- test
 local l_select_0 = select;
@@ -5536,6 +5536,7 @@ local function v4318(v1125, v1126)
 					varname = l_v1223_4
 				});
 				l_v1724_0 = v1203[#v1203];
+				local closureStart = math.max(1, #v1203);
 				v1516(v1721, v1736);
 				if not v1389[v1721] then
 					v1417({
@@ -5547,6 +5548,10 @@ local function v4318(v1125, v1126)
 				end;
 				v1733 = v1203[#v1203];
 				l_l_v1724_0_0 = #v1203;
+				for index = closureStart, #v1203 do
+					local statement = v1203[index];
+					if statement.value == v1736 then closureStart = index; break end;
+				end;
 				v1487 = true;
 				v1735 = false;
 				local v1737 = {};
@@ -5668,7 +5673,27 @@ local function v4318(v1125, v1126)
 								end;
 								if v1741 == 0 and v1762.t == "name" then
 									local registers = v1762.name.registers;
-									if not registers or v1744 < registers.beginning or v1744 > registers.ending then
+									local lastWrites = v1346.last_register_writes;
+									if not lastWrites then
+										lastWrites = {};
+										local pc, savedTop = 0, v298;
+										while pc <= v1354 do
+											local word = l_code_1[pc];
+											local info = v181[bit32.band(word,255)];
+											local access = instructionRegisterAccess[info.opname];
+											if access then
+												local _, writes = access({inst=word,aux=l_code_1[pc+1],boolean_comparison=v1346.boolean_comparisons[pc],value_selection=v1346.value_selections[pc]});
+												for _, register in ipairs(writes) do lastWrites[register] = pc end;
+											end;
+											if (info.opname == "CALL" and bit32.rshift(word,24) == 0) or (info.opname == "GETVARARGS" and bit32.band(bit32.rshift(word,16),255) == 0) then
+												for register = bit32.band(bit32.rshift(word,8),255), v1346.stack_size-1 do lastWrites[register] = pc end;
+											end;
+											pc += info.size;
+										end;
+										v298 = savedTop;
+										v1346.last_register_writes = lastWrites;
+									end;
+									if not registers or v1744 < registers.beginning or v1744 > registers.ending or (lastWrites[v1744] or -1) > v1739.code_index then
 										valueCaptureCopies[v1744] = {binding=v1389[v1744], expression=v1355[v1744], locked=v1390[v1744], captured=v1716[v1744]};
 										local range = {beginning=v1744, ending=v1744};
 										local names = v1486({var_reg_range=range});
@@ -5753,11 +5778,10 @@ local function v4318(v1125, v1126)
 					table.move(v1737, 1, #v1737, 0, v1737);
 					table.remove(v1737, #v1737);
 				end;
-				if l_v1724_0 ~= v1733 then
-					local l_v1203_0 = v1203;
-					local v1777 = table.remove(v1203, l_l_v1724_0_0);
-					assert(v1777);
-					table.insert(l_v1203_0, v1777);
+				if #v1203 > l_l_v1724_0_0 then
+					for _ = closureStart, l_l_v1724_0_0 do
+						table.insert(v1203, table.remove(v1203, closureStart));
+					end;
 				end;
 				local l_v1203_1 = v1203;
 				v1203 = {};
@@ -5815,9 +5839,18 @@ local function v4318(v1125, v1126)
 						name = v1724
 					})
 				};
+				-- Capturing an outer binding keeps it live at closure creation,
+				-- even though its body is visited in a separate function scope.
+				for _, upvalue in pairs(v1737) do
+					if not table.find(v1790.reads, upvalue.name) then table.insert(v1790.reads, upvalue.name) end;
+				end;
 				table.clear(v1736);
 				for v1791, v1792 in pairs(v1790) do
 					v1736[v1791] = v1792;
+				end;
+				for index = closureStart, #l_v1203_1 do
+					local statement = l_v1203_1[index];
+					if statement.value == v1736 then v1187(statement, v1736) end;
 				end;
 				for _, v1794 in ipairs(v1779) do
 					local l_name_7 = v1794.name;
@@ -10996,7 +11029,7 @@ local function v4318(v1125, v1126)
 						local insertion = table.find(targetScope, scopeOwners[childScope]);
 						local initializer = v1283(true);
 						local alias = declaration.value;
-						if alias.t == "name" and #variable.writes == 1 and #alias.name.writes == 1 then
+						if alias.t == "name" and #alias.name.writes == 1 then
 							local targetRegisters, sourceRegisters = variable.registers,alias.name.registers;
 							local sourceDefinition = alias.name.writes[1];
 							local scope, crossesLoop = originalScope,false;
@@ -18424,7 +18457,7 @@ local function synsaveinstance(CustomOptions, CustomOptions2)
 	local IgnoreSharedStrings = OPTIONS.IgnoreSharedStrings
 	local SharedStringOverwrite = OPTIONS.SharedStringOverwrite
 
-	local cacheName = if OPTIONS.usekonstantdecompiler then "KonstantV14Cache_4b6774f59f416095" else "scriptcache"
+	local cacheName = if OPTIONS.usekonstantdecompiler then "KonstantV14Cache_a5439e8b0321459f" else "scriptcache"
 	local ldeccache = GLOBAL_ENV[cacheName]
 
 	local DecompileIgnoring, ToSaveList, ldecompile, placename, elapse_t, SaveNotCreatableWillBeEnabled, RecoveredScripts
@@ -18759,7 +18792,7 @@ local function synsaveinstance(CustomOptions, CustomOptions2)
 		if #diagnosticCapture.entries == 0 and #diagnosticCapture.unavailable == 0 then return end
 		local path = placename .. ".decompile-diagnostics.json"
 		local ok, reason = pcall(function()
-			local report = {schemaVersion=1,bytecodeEncoding="base64",build="KonstantV14Cache_4b6774f59f416095",scripts=diagnosticCapture.entries,unavailable=diagnosticCapture.unavailable}
+			local report = {schemaVersion=1,bytecodeEncoding="base64",build="KonstantV14Cache_a5439e8b0321459f",scripts=diagnosticCapture.entries,unavailable=diagnosticCapture.unavailable}
 			writefile(path,service.HttpService:JSONEncode(report))
 		end)
 		if ok then print("Decompiler diagnostics saved: " .. path)
