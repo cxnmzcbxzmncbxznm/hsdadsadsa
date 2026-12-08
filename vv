@@ -3,8 +3,8 @@
 --!divine-intellect
 -- gfdsgsfd
 
--- Embedded decompiler build fe4ac970106d3396. No decompiler download is needed.
--- Saver build 7159f80b85c316e4.
+-- Embedded decompiler build 8c516080065f7d29. No decompiler download is needed.
+-- Saver build d1dc4f22782af983.
 local konstantdecompiler = (function()
 -- test
 local l_select_0 = select;
@@ -51,7 +51,9 @@ end;
 local v22 = {
 	use_proto_debugnames = true, 
 	spaces_in_indentation = 4,
+	compact_temporary_scopes = true,
 	show_generated_annotations = false,
+	prefer_nested_conditions = true,
 	show_proto_line_defined = false, 
 	show_proto_upvalues = false, 
 	show_proto_constants = false, 
@@ -1173,6 +1175,102 @@ local function normalizeValueDiamonds(code,count,incoming)
 		pc += size;
 	end;
 	return metadata;
+end;
+local function compactTemporaryScopes(root)
+	local processed = {};
+	local excluded = {reads=true,writes=true,lines=true,parent=true,contributors=true,name=true,names=true,varname=true,func_name=true,attributes=true,registers=true,init_expr=true,override_expr=true,var_list=true,upvalues=true,variables=true,_visitor=true};
+	local function walk(value, visit, seen)
+		if type(value) ~= "table" or seen[value] then return end;
+		seen[value] = true;
+		if value.t then visit(value) end;
+		if value.t == "name" and value.name.override_expr then walk(value.name.override_expr,visit,seen) end;
+		for key, child in pairs(value) do
+			if not excluded[key] then
+				if type(key) == "table" then walk(key,visit,seen) end;
+				if type(child) == "table" then walk(child,visit,seen) end;
+			end;
+		end;
+	end;
+	local compact;
+	compact = function(lines, depth)
+		if processed[lines] then return end;
+		processed[lines] = true;
+		depth = depth or 0;
+		if depth >= 12 then return end;
+		for _, statement in ipairs(lines) do
+			for _, field in ipairs({"code","content","pass","else_"}) do
+				local child = statement[field];
+				if type(child) == "table" and not child.t then compact(child) end;
+			end;
+			for _, branch in ipairs(statement.elseifs or {}) do if branch.pass then compact(branch.pass) end end;
+			walk(statement,function(node) if node.t == "function" and node.ast then compact(node.ast) end end,{});
+		end;
+		local declarations, count, owners, rendered, named = {}, 0, {}, {}, {};
+		for index, statement in ipairs(lines) do
+			local names = if statement.t == "define variable" and not statement.is_assignment then statement.names else if statement.t == "define function" and statement.define_function_type == "local" then {statement.func_name} else nil;
+			if names then
+				declarations[index] = names; count += #names;
+				for _, variable in ipairs(names) do named[variable.name] = variable end;
+			end;
+		end;
+		if count < (if depth > 0 then 12 else 96) then return end;
+		for index, statement in ipairs(lines) do
+			local function reference(variable) if variable then rendered[variable] = math.max(rendered[variable] or 0,index) end end;
+			walk(statement,function(node)
+				owners[node] = math.max(owners[node] or 0,index);
+				if node.t == "name" and not node.name.override_expr then reference(node.name) end;
+				if node.t == "set variable" then reference(node.name) end;
+				if node.t == "define variable" and node.is_assignment then
+					for _, variable in ipairs(node.names) do reference(variable) end;
+				end;
+				if node.t == "define function" and node.define_function_type ~= "local" then
+					reference(node.func_name);
+					if node.path and node.path[1] then reference(named[node.path[1].name]) end;
+				end;
+			end,{});
+		end;
+		local ends = {};
+		for index, names in pairs(declarations) do
+			local last = index;
+			for _, variable in ipairs(names) do
+				last = math.max(last,rendered[variable] or index);
+				for _, references in ipairs({variable.reads,variable.writes}) do
+					for _, reference in ipairs(references or {}) do
+						local owner = owners[reference];
+						if owner then if owner < index then last = #lines else last = math.max(last,owner) end end;
+					end;
+				end;
+			end;
+			ends[index] = last;
+		end;
+		local result, index = {}, 1;
+		while index <= #lines do
+			local finish, locals = ends[index], 0;
+			if finish and finish < #lines then
+				local cursor = index;
+				while cursor <= finish or (locals < 4 and finish < #lines-1) do
+					if cursor > finish then
+						if ends[cursor] and ends[cursor] >= #lines then break end;
+						finish = math.max(cursor,ends[cursor] or cursor);
+					end;
+					if declarations[cursor] then locals += #declarations[cursor]; finish = math.max(finish,ends[cursor]) end;
+					cursor += 1;
+				end;
+			end;
+			if finish and finish < #lines and locals >= 4 then
+				local content = {};
+				for position = index, finish do local statement = lines[position]; statement.lines = content; table.insert(content,statement) end;
+				compact(content,depth+1);
+				table.insert(result,{t="do",lines=lines,reads={},writes={},content=content});
+				index = finish+1;
+			else
+				table.insert(result,lines[index]); index += 1;
+			end;
+		end;
+		table.clear(lines);
+		for position, statement in ipairs(result) do lines[position] = statement end;
+	end;
+	compact(root);
 end;
 local function v296(v226, normalizeComparisons)
 	local v227 = nil;
@@ -4517,6 +4615,20 @@ local function v4318(v1125, v1126)
 				v1363 = v1205(v1373);
 				v1368(v1372);
 			end;
+			local function consumeExpression(expression)
+				if v1331[expression] then
+					if expression.t == "name" then
+						expression = v1299(expression.name);
+					elseif expression.t == "constant" or expression.t == "boolean" or expression.t == "nil" then
+						expression = table.clone(expression);
+					else
+						v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
+						return expression;
+					end;
+				end;
+				v1331[expression] = true;
+				return expression;
+			end;
 			local v1375 = nil;
 			local function v1378(v1376, _)
 				return v1375(v1376, (v1283(true)));
@@ -4561,6 +4673,7 @@ local function v4318(v1125, v1126)
 			end;
 			local v1388 = nil;
 			local v1389 = {};
+			local activeForLoops = {};
 			local v1390 = {};
 			local referenceCapturedRegisters = {};
 			local function _(v1391, v1392)
@@ -4688,11 +4801,7 @@ local function v4318(v1125, v1126)
 					end;
 					v1443 = v1444;
 				end;
-				if v1331[v1443] then
-					v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-				else
-					v1331[v1443] = true;
-				end;
+				v1443 = consumeExpression(v1443);
 				local l_v1443_0 = v1443;
 				v1363 = {
 					t = "set table", 
@@ -4723,11 +4832,14 @@ local function v4318(v1125, v1126)
 							end;
 							v1452 = v1453;
 						end;
-						if v1331[v1452] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v1452] = true;
+						-- A reference to a bound local is a fresh read, not another
+						-- evaluation of the expression that initialized the local.
+						if v1452.t == "name" then
+							v1452 = v1388(v1451, v1452.name);
+						elseif v1452.t == "constant" or v1452.t == "boolean" or v1452.t == "nil" then
+							v1452 = table.clone(v1452);
 						end;
+						v1452 = consumeExpression(v1452);
 						local l_v1452_0 = v1452;
 						v1187(v1450, l_v1452_0);
 						table.insert(v1449, l_v1452_0);
@@ -4745,11 +4857,12 @@ local function v4318(v1125, v1126)
 							end;
 							v1456 = v1457;
 						end;
-						if v1331[v1456] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v1456] = true;
+						if v1456.t == "name" then
+							v1456 = v1388(v1455, v1456.name);
+						elseif v1456.t == "constant" or v1456.t == "boolean" or v1456.t == "nil" then
+							v1456 = table.clone(v1456);
 						end;
+						v1456 = consumeExpression(v1456);
 						local l_v1456_0 = v1456;
 						v1187(v1450, l_v1456_0);
 						table.insert(v1449, l_v1456_0);
@@ -4890,14 +5003,43 @@ local function v4318(v1125, v1126)
 				end;
 			end;
 			local function v1516(v1497, v1498)
+				local counts = v1346.expression_consumption_counts;
+				if not counts then
+					counts = {};
+					local instructions, pending, pc, savedTop = {}, {}, 0, v298;
+					while pc <= v1354 do
+						local word = l_code_1[pc];
+						local info = v181[bit32.band(word,255)];
+						local access = instructionRegisterAccess[info.opname];
+						local reads, writes = {}, {};
+						if access then reads,writes = access({inst=word,aux=l_code_1[pc+1],boolean_comparison=v1346.boolean_comparisons[pc],value_selection=v1346.value_selections[pc]}) end;
+						table.insert(instructions,{pc=pc,reads=reads,writes=writes});
+						pc += info.size;
+					end;
+					v298 = savedTop;
+					for index = #instructions, 1, -1 do
+						local instruction = instructions[index];
+						local destinations = {};
+						for _, register in ipairs(instruction.writes) do
+							destinations[register] = pending[register] or 0;
+							pending[register] = nil;
+						end;
+						counts[instruction.pc] = destinations;
+						for _, register in ipairs(instruction.reads) do pending[register] = math.min(2,(pending[register] or 0)+1) end;
+					end;
+					v1346.expression_consumption_counts = counts;
+				end;
 				local v1499 = v1357[v1358];
 				assert(not v1487);
 				v1487 = true;
 				local v1500 = v1389[v1497];
+				if v1500 and v1500.init_expr and v1500.init_expr.t == "for" and not activeForLoops[v1500.init_expr] then
+					v1389[v1497], v1500 = nil, nil;
+				end;
 				if v1500 and v1390[v1497] then
 					local snapshots = {};
 					for register, expression in pairs(table.clone(v1355)) do
-						if register ~= v1497 and not v1389[register] and expression.reads and table.find(expression.reads,v1500) and expression.t ~= "name" then
+						if register ~= v1497 and not v1389[register] and expression.reads and table.find(expression.reads,v1500) then
 							if snapshots[expression] then
 								v1375(register,snapshots[expression]);
 							else
@@ -5001,6 +5143,13 @@ local function v4318(v1125, v1126)
 						end;
 					end;
 				end;
+				local uses = counts[v1358];
+				if not v1389[v1497] and uses and (uses[v1497] or 0) > 1 and not v1498.varname and v1498.t ~= "name" and v1498.t ~= "constant" and v1498.t ~= "boolean" and v1498.t ~= "nil" then
+					local range = {beginning=v1497,ending=v1497};
+					local names = v1486({var_reg_range=range});
+					names[1].attributes.no_inline = true;
+					v1417(range,v1498,names);
+				end;
 			end;
 			local function v1520()
 				local v1517 = v1357[v1358];
@@ -5036,11 +5185,7 @@ local function v4318(v1125, v1126)
 					end;
 					v1526 = v1527;
 				end;
-				if v1331[v1526] then
-					v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-				else
-					v1331[v1526] = true;
-				end;
+				v1526 = consumeExpression(v1526);
 				local l_v1526_0 = v1526;
 				v1526 = {
 					t = "call", 
@@ -5066,11 +5211,7 @@ local function v4318(v1125, v1126)
 						end;
 						v1532 = v1533;
 					end;
-					if v1331[v1532] then
-						v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-					else
-						v1331[v1532] = true;
-					end;
+					v1532 = consumeExpression(v1532);
 					local l_v1532_0 = v1532;
 					table.insert(v1525, l_v1532_0);
 					v1187(v1526, l_v1532_0);
@@ -5438,11 +5579,7 @@ local function v4318(v1125, v1126)
 					end;
 					v1704 = v1705;
 				end;
-				if v1331[v1704] then
-					v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-				else
-					v1331[v1704] = true;
-				end;
+				v1704 = consumeExpression(v1704);
 				local l_v1704_0 = v1704;
 				v1704 = table.clone(l_v1704_0.reads);
 				local _ = table.clone(l_v1704_0.writes);
@@ -5461,11 +5598,7 @@ local function v4318(v1125, v1126)
 						end;
 						v1712 = v1713;
 					end;
-					if v1331[v1712] then
-						v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-					else
-						v1331[v1712] = true;
-					end;
+					v1712 = consumeExpression(v1712);
 					table.insert(v1703, v1712);
 				end;
 				local v1714 = v1297(l_v1704_0, v1703, v1702 and true or false);
@@ -5523,6 +5656,7 @@ local function v4318(v1125, v1126)
 					varname = l_v1223_4
 				});
 				l_v1724_0 = v1203[#v1203];
+				local closureStart = math.max(1, #v1203);
 				v1516(v1721, v1736);
 				if not v1389[v1721] then
 					v1417({
@@ -5534,6 +5668,10 @@ local function v4318(v1125, v1126)
 				end;
 				v1733 = v1203[#v1203];
 				l_l_v1724_0_0 = #v1203;
+				for index = closureStart, #v1203 do
+					local statement = v1203[index];
+					if statement.value == v1736 then closureStart = index; break end;
+				end;
 				v1487 = true;
 				v1735 = false;
 				local v1737 = {};
@@ -5655,7 +5793,27 @@ local function v4318(v1125, v1126)
 								end;
 								if v1741 == 0 and v1762.t == "name" then
 									local registers = v1762.name.registers;
-									if not registers or v1744 < registers.beginning or v1744 > registers.ending then
+									local lastWrites = v1346.last_register_writes;
+									if not lastWrites then
+										lastWrites = {};
+										local pc, savedTop = 0, v298;
+										while pc <= v1354 do
+											local word = l_code_1[pc];
+											local info = v181[bit32.band(word,255)];
+											local access = instructionRegisterAccess[info.opname];
+											if access then
+												local _, writes = access({inst=word,aux=l_code_1[pc+1],boolean_comparison=v1346.boolean_comparisons[pc],value_selection=v1346.value_selections[pc]});
+												for _, register in ipairs(writes) do lastWrites[register] = pc end;
+											end;
+											if (info.opname == "CALL" and bit32.rshift(word,24) == 0) or (info.opname == "GETVARARGS" and bit32.band(bit32.rshift(word,16),255) == 0) then
+												for register = bit32.band(bit32.rshift(word,8),255), v1346.stack_size-1 do lastWrites[register] = pc end;
+											end;
+											pc += info.size;
+										end;
+										v298 = savedTop;
+										v1346.last_register_writes = lastWrites;
+									end;
+									if not registers or v1744 < registers.beginning or v1744 > registers.ending or (lastWrites[v1744] or -1) > v1739.code_index then
 										valueCaptureCopies[v1744] = {binding=v1389[v1744], expression=v1355[v1744], locked=v1390[v1744], captured=v1716[v1744]};
 										local range = {beginning=v1744, ending=v1744};
 										local names = v1486({var_reg_range=range});
@@ -5740,11 +5898,10 @@ local function v4318(v1125, v1126)
 					table.move(v1737, 1, #v1737, 0, v1737);
 					table.remove(v1737, #v1737);
 				end;
-				if l_v1724_0 ~= v1733 then
-					local l_v1203_0 = v1203;
-					local v1777 = table.remove(v1203, l_l_v1724_0_0);
-					assert(v1777);
-					table.insert(l_v1203_0, v1777);
+				if #v1203 > l_l_v1724_0_0 then
+					for _ = closureStart, l_l_v1724_0_0 do
+						table.insert(v1203, table.remove(v1203, closureStart));
+					end;
 				end;
 				local l_v1203_1 = v1203;
 				v1203 = {};
@@ -5802,9 +5959,18 @@ local function v4318(v1125, v1126)
 						name = v1724
 					})
 				};
+				-- Capturing an outer binding keeps it live at closure creation,
+				-- even though its body is visited in a separate function scope.
+				for _, upvalue in pairs(v1737) do
+					if not table.find(v1790.reads, upvalue.name) then table.insert(v1790.reads, upvalue.name) end;
+				end;
 				table.clear(v1736);
 				for v1791, v1792 in pairs(v1790) do
 					v1736[v1791] = v1792;
+				end;
+				for index = closureStart, #l_v1203_1 do
+					local statement = l_v1203_1[index];
+					if statement.value == v1736 then v1187(statement, v1736) end;
 				end;
 				for _, v1794 in ipairs(v1779) do
 					local l_name_7 = v1794.name;
@@ -6913,7 +7079,7 @@ local function v4318(v1125, v1126)
 				v1348:start_benchmark("Control Flow Analysis");
 				local function v2130(v2131, v2132, v2133)
 					local l_jump_3 = v2131.jump;
-					if l_jump_3 then
+					if l_jump_3 and l_jump_3.type == "goto" then
 						local l_index_1 = v1364[l_jump_3.destination].index;
 						if v2132[l_index_1] then
 							l_jump_3.type = "break";
@@ -6957,7 +7123,22 @@ local function v4318(v1125, v1126)
 						return;
 					end;
 				end;
+				-- A forward jump out of a for-loop is a break. Keep its target
+				-- separate until the loop has been recovered; the latch's exit
+				-- edge is implicit in this graph and cannot prevent that merge.
+				local forLoopLatches = {};
+				for _, visitor in pairs(v1813) do
+					if visitor.for_info then table.insert(forLoopLatches, visitor) end;
+				end;
 				local v2151 = nil;
+				local function orderedControlBlocks(set)
+					local blocks = {};
+					for block in pairs(set) do table.insert(blocks, block) end;
+					table.sort(blocks, function(left, right)
+						return left.hl_index < right.hl_index;
+					end);
+					return blocks;
+				end;
 				local l_v1898_1 = v1898 --[[ copy: 107 -> 190 ]];
 				local l_v1900_1 = v1900 --[[ copy: 109 -> 191 ]];
 				local l_v1910_1 = v1910 --[[ copy: 112 -> 192 ]];
@@ -6974,15 +7155,31 @@ local function v4318(v1125, v1126)
 								local v2162 = v1364[v2161];
 								if #v2162.children == 1 then
 									local v2163 = v1364[v2162.children[1]];
+									local latch = v2163._visitor;
+									if latch and latch.for_info and #v2163.parents == 1 and #v2163.children == 1 and v2163.children[1] == v2162.hl_index and v2162.index == latch.destination then
+										-- Branches to this latch are continues within the same
+										-- loop, rather than external entries that block folding.
+										v2130(v2162, {}, {[latch.index] = true});
+									end;
 									if v2163 ~= v2162 and not (table.find(v2163.children, v2163.hl_index) and true or false) and #v2163.parents <= 1 and #v2163.jumped_to_by <= 0 and v2163.index >= v2162.index then
 										local v2164 = if v2162.type == "sequential" then v1364[v2162.data[#v2162.data]] else v2162;
+										local crossesLoopLatch = false;
+										for _, latch in ipairs(forLoopLatches) do
+											if v2162.index >= latch.destination and v2162.index + v2162.length <= latch.index and v2163.index > latch.index then
+												crossesLoopLatch = true;
+												break;
+											end;
+										end;
+										if crossesLoopLatch then continue end;
 										if l_v1900_1[v2164] then
 											local l_data_1 = v2164.data;
 											local v2166 = v1364[l_data_1.pass];
 											if v2166 then
 												local l_jump_6 = v2166.jump;
 												assert(l_jump_6);
-												if not (not (l_jump_6.type == "goto") or v2166.index == 0) then
+													local latch = v2163._visitor;
+													local closesForLoop = latch and latch.for_info and v2162.index >= latch.destination and v1364[l_jump_6.destination].index > latch.index;
+													if not (not (l_jump_6.type == "goto") or v2166.index == 0) and not closesForLoop then
 													continue;
 												end;
 											end;
@@ -7166,7 +7363,7 @@ local function v4318(v1125, v1126)
 										local v2192 = {
 											v2178
 										};
-										for v2193 in pairs(v2189) do
+										for _, v2193 in ipairs(orderedControlBlocks(v2189)) do
 											table.insert(v2192, v2193);
 										end;
 										v1918(v2191, v2192);
@@ -7187,7 +7384,7 @@ local function v4318(v1125, v1126)
 								end;
 							end;
 						end;
-						for v2194 in pairs(table.clone(v1900)) do
+						for _, v2194 in ipairs(orderedControlBlocks(v1900)) do
 							if #v2194.children == 1 then
 								v1901();
 								local v2195 = v1364[v2194.children[1]];
@@ -7581,7 +7778,7 @@ local function v4318(v1125, v1126)
 					end;
 					if v2295 then
 						local l_location_2 = v2285.location;
-						local l_location_3 = v2286.location;
+						local l_location_3 = if v2288 then v2292.location else v2286.location;
 						v2291 = v1897(l_location_2, l_location_3);
 						local v2302 = v1869[v1364[v2291.hl_index].index];
 						v2290 = if v2302._visitor then v2302.index + v2302.length - 2 else v2302.index + v2302.length - 1;
@@ -7642,6 +7839,7 @@ local function v4318(v1125, v1126)
 				v1962 = function(v2319, v2320, v2321, v2322)
 					local v2323 = {
 						hl_index = v2319, 
+						scope_index = if v2321 then v2319 else v2320.scope_index,
 						depth = if v2321 then v2320.depth + 1 else v2320.depth, 
 						parent = if v2321 then v2320 else v2320.parent, 
 						last_loop = v2320.last_loop
@@ -7721,7 +7919,16 @@ local function v4318(v1125, v1126)
 								v2361 = v2353 <= l_ending_5;
 							end;
 							if v2361 then
-								if not (v2352.location.depth <= v2357.definition_location.depth) or v2352.location.hl_index == v2357.definition_location.hl_index then
+								local inDefinitionScope = false;
+								local location = v2352.location;
+								while location do
+									if location.scope_index ~= nil and location.scope_index == v2357.definition_location.scope_index then
+										inDefinitionScope = true;
+										break;
+									end;
+									location = location.parent;
+								end;
+								if inDefinitionScope then
 									return v2357;
 								else
 									v2361 = v2357.register_range;
@@ -8278,6 +8485,7 @@ local function v4318(v1125, v1126)
 					local l_location_8 = v2509.location;
 					local v2516 = {
 						hl_index = l_hl_index_6, 
+						scope_index = if v2512 then l_hl_index_6 else l_location_8.scope_index,
 						depth = if v2512 then l_location_8.depth + 1 else l_location_8.depth, 
 						parent = if v2512 then l_location_8 else l_location_8.parent, 
 						last_loop = l_location_8.last_loop
@@ -8374,7 +8582,7 @@ local function v4318(v1125, v1126)
 							end;
 							l_location_8.variables = v2516;
 							v2062[l_location_8] = true;
-							v1957(v2520.demands, l_location_8.variables_reg_range, v2510.index, v2509.location, nil, true);
+							v1957(v2520.demands, l_location_8.variables_reg_range, v2510.index, v1962(l_hl_index_6.code, v2509.location, true, true), nil, true);
 						end;
 						v2066(v2520, v1364[l_hl_index_6.code], v2510, true, true);
 						v2019(v2509, v2520);
@@ -8392,6 +8600,7 @@ local function v4318(v1125, v1126)
 						local l_location_9 = v2542.location;
 						v2546 = {
 							hl_index = l_hl_index_7, 
+							scope_index = if v2545 then l_hl_index_7 else l_location_9.scope_index,
 							depth = if v2545 then l_location_9.depth + 1 else l_location_9.depth, 
 							parent = if v2545 then l_location_9 else l_location_9.parent, 
 							last_loop = l_location_9.last_loop
@@ -8404,6 +8613,7 @@ local function v4318(v1125, v1126)
 						local l_location_10 = v2542.location;
 						v2546 = {
 							hl_index = l_hl_index_8, 
+							scope_index = if v2545 then l_hl_index_8 else l_location_10.scope_index,
 							depth = if v2545 then l_location_10.depth + 1 else l_location_10.depth, 
 							parent = if v2545 then l_location_10 else l_location_10.parent, 
 							last_loop = l_location_10.last_loop
@@ -8434,6 +8644,7 @@ local function v4318(v1125, v1126)
 				v2091 = false;
 				v2129 = {};
 				v2130 = {};
+				local cumulativeDemands = {};
 				while true do
 					v2151 = {};
 					v2039 = v2039 + 1;
@@ -8455,9 +8666,12 @@ local function v4318(v1125, v1126)
 					v2062 = {};
 					local v2554 = {
 						hl_index = v2087.hl_index, 
+						scope_index = v2087.hl_index,
 						depth = 0, 
 						parent = nil
 					};
+					v2129 = {};
+					for point, demands in pairs(cumulativeDemands) do v2129[point] = table.clone(demands) end;
 					v2066({
 						reg_src = {}, 
 						reg_all_src = {}, 
@@ -8475,16 +8689,24 @@ local function v4318(v1125, v1126)
 						location = v2554
 					}, v2087, v2087, true);
 					if not next(v2129) then
+						local demandsAdded = false;
 						for _, v2556 in ipairs(v2130) do
 							local _ = v2556.location.parent.hl_index;
-							if not v2129[v2556.info.wanted_definition_point] then
-								v1957(v2129, v2556.info.register_range, v2556.info.wanted_definition_point, v2556.info.definition_location, v2556.info.is_predefinition);
+							local covered = false;
+							local requested = v2556.info.register_range;
+							for _, demand in ipairs(cumulativeDemands[v2556.info.wanted_definition_point] or {}) do
+								local existing = demand.info.register_range;
+								if existing.beginning <= requested.beginning and existing.ending >= requested.ending then covered = true; break end;
+							end;
+							if not covered then
+								v1957(cumulativeDemands, v2556.info.register_range, v2556.info.wanted_definition_point, v2556.info.definition_location, v2556.info.is_predefinition);
+								demandsAdded = true;
 							end;
 						end;
-						if v2039 >= 4 then
-							v2091 = true;
+						if #v2130 == 0 then
 							break;
-						elseif not (#v2130 ~= 0) then
+						elseif not demandsAdded or v2039 >= 4 then
+							v2091 = true;
 							break;
 						end;
 					else
@@ -8764,11 +8986,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2613 = v2614;
 						end;
-						if v1331[v2613] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2613] = true;
-						end;
+						v2613 = consumeExpression(v2613);
 						local l_v2613_0 = v2613;
 						local v2616;
 						if v1389[v2608] then
@@ -8781,11 +8999,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2616 = v2617;
 						end;
-						if v1331[v2616] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2616] = true;
-						end;
+						v2616 = consumeExpression(v2616);
 						l_v1446_0(l_v2609_0, l_v2613_0, v2616);
 						v1365();
 						v1520();
@@ -8813,11 +9027,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2625 = v2626;
 						end;
-						if v1331[v2625] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2625] = true;
-						end;
+						v2625 = consumeExpression(v2625);
 						l_l_constants_1_0(l_v2620_0, v2622, v2625);
 						v1365();
 						v1520();
@@ -8843,11 +9053,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2634 = v2635;
 						end;
-						if v1331[v2634] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2634] = true;
-						end;
+						v2634 = consumeExpression(v2634);
 						l_v1446_1(l_v2629_0, v2633, v2634);
 						v1365();
 						v1520();
@@ -8866,11 +9072,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2639 = v2640;
 						end;
-						if v1331[v2639] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2639] = true;
-						end;
+						v2639 = consumeExpression(v2639);
 						local l_v2639_0 = v2639;
 						local v2642 = bit32.band(bit32.rshift(v2636, 24), 255);
 						if v1389[v2642] then
@@ -8883,11 +9085,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2638 = v2643;
 						end;
-						if v1331[v2638] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2638] = true;
-						end;
+						v2638 = consumeExpression(v2638);
 						v1516(v2637, v1690(v2637, l_v2639_0, v2638));
 					end, 
 					GETTABLEKS = function(v2644)
@@ -8904,11 +9102,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2647 = v2648;
 						end;
-						if v1331[v2647] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2647] = true;
-						end;
+						v2647 = consumeExpression(v2647);
 						local l_v2647_0 = v2647;
 						v2646 = l_constants_1;
 						local v2650 = l_code_1[v1358 + 1];
@@ -8932,11 +9126,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2654 = v2655;
 						end;
-						if v1331[v2654] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2654] = true;
-						end;
+						v2654 = consumeExpression(v2654);
 						local l_v2654_0 = v2654;
 						v2654 = bit32.band(bit32.rshift(v2651, 24), 255) + 1;
 						v1516(v2652, v1690(v2652, l_v2654_0, v1548(nil, {
@@ -8983,11 +9173,7 @@ local function v4318(v1125, v1126)
 								end;
 								v2670 = v2671;
 							end;
-							if v1331[v2670] then
-								v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-							else
-								v1331[v2670] = true;
-							end;
+							v2670 = consumeExpression(v2670);
 							l_v1446_2(l_v2658_0, v2669, v2670);
 							v1365();
 							l_v2661_0 = l_v2661_0 + 1;
@@ -9020,11 +9206,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2682 = v2683;
 						end;
-						if v1331[v2682] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2682] = true;
-						end;
+						v2682 = consumeExpression(v2682);
 						l_v1435_0(l_name_8, v2682);
 						v1365();
 						v1520();
@@ -9070,11 +9252,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2698 = v2699;
 						end;
-						if v1331[v2698] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2698] = true;
-						end;
+						v2698 = consumeExpression(v2698);
 						l_l_constants_1_2(l_v2696_0, v2698);
 						v1365();
 						v1520();
@@ -9148,6 +9326,38 @@ local function v4318(v1125, v1126)
 						v1521 = nil;
 						if v2714 == -1 then
 							v297 = v2712;
+						end;
+						if v2714 > 1 then
+							-- A tuple-producing call is one evaluation, including when its
+							-- first destination register previously held the callee.
+							local range = {beginning = v2712, ending = v2712 + v2714 - 1};
+							local captured = {};
+							for register = range.beginning, range.ending do
+								if referenceCapturedRegisters[register] then captured[register] = v1389[register] end;
+							end;
+							local names = v1486({var_reg_range = range});
+							v1417(range, v2715, names);
+							for register = range.beginning, range.ending do
+								local name = names[register - range.beginning + 1];
+								v1375(register, v1388(register, name));
+								if captured[register] then
+									v1435(captured[register], v1388(register, name));
+									v1365();
+									v1389[register] = captured[register];
+								end;
+							end;
+							local tasks = v1357[v1358];
+							if tasks then
+								for index = #tasks, 1, -1 do
+									local task = tasks[index];
+									local taskRange = task.var_reg_range;
+									if task.type == "defvar" and taskRange.beginning >= range.beginning and taskRange.ending <= range.ending then
+										table.remove(tasks, index);
+									end;
+								end;
+							end;
+							v1520();
+							return;
 						end;
 						if v2714 ~= 0 then
 							v1516(v2712, v2715);
@@ -9231,11 +9441,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2737 = v2738;
 						end;
-						if v1331[v2737] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2737] = true;
-						end;
+						v2737 = consumeExpression(v2737);
 						local l_v2737_0 = v2737;
 						local v2740;
 						if v1389[v2732] then
@@ -9248,11 +9454,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2740 = v2741;
 						end;
-						if v1331[v2740] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2740] = true;
-						end;
+						v2740 = consumeExpression(v2740);
 						l_v1516_0(l_v2730_0, l_v1591_0(l_v2730_1, l_v2737_0, v2740));
 					end, 
 					ADDK = function(v2742)
@@ -9277,11 +9479,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2750 = v2751;
 						end;
-						if v1331[v2750] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2750] = true;
-						end;
+						v2750 = consumeExpression(v2750);
 						l_v1516_1(l_v2743_0, l_v1591_1(l_v2743_1, v2750, v1548(nil, v2745)));
 					end, 
 					SUB = function(v2752)
@@ -9303,11 +9501,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2760 = v2761;
 						end;
-						if v1331[v2760] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2760] = true;
-						end;
+						v2760 = consumeExpression(v2760);
 						local l_v2760_0 = v2760;
 						local v2763;
 						if v1389[v2755] then
@@ -9320,11 +9514,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2763 = v2764;
 						end;
-						if v1331[v2763] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2763] = true;
-						end;
+						v2763 = consumeExpression(v2763);
 						l_v1516_2(l_v2753_0, l_v1602_0(l_v2753_1, l_v2760_0, v2763));
 					end, 
 					SUBK = function(v2765)
@@ -9349,11 +9539,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2773 = v2774;
 						end;
-						if v1331[v2773] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2773] = true;
-						end;
+						v2773 = consumeExpression(v2773);
 						l_v1516_3(l_v2766_0, l_v1602_1(l_v2766_1, v2773, v1548(nil, v2768)));
 					end, 
 					MUL = function(v2775)
@@ -9375,11 +9561,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2783 = v2784;
 						end;
-						if v1331[v2783] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2783] = true;
-						end;
+						v2783 = consumeExpression(v2783);
 						local l_v2783_0 = v2783;
 						local v2786;
 						if v1389[v2778] then
@@ -9392,11 +9574,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2786 = v2787;
 						end;
-						if v1331[v2786] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2786] = true;
-						end;
+						v2786 = consumeExpression(v2786);
 						l_v1516_4(l_v2776_0, l_v1613_0(l_v2776_1, l_v2783_0, v2786));
 					end, 
 					MULK = function(v2788)
@@ -9421,11 +9599,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2796 = v2797;
 						end;
-						if v1331[v2796] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2796] = true;
-						end;
+						v2796 = consumeExpression(v2796);
 						l_v1516_5(l_v2789_0, l_v1613_1(l_v2789_1, v2796, v1548(nil, v2791)));
 					end, 
 					DIV = function(v2798)
@@ -9447,11 +9621,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2806 = v2807;
 						end;
-						if v1331[v2806] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2806] = true;
-						end;
+						v2806 = consumeExpression(v2806);
 						local l_v2806_0 = v2806;
 						local v2809;
 						if v1389[v2801] then
@@ -9464,11 +9634,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2809 = v2810;
 						end;
-						if v1331[v2809] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2809] = true;
-						end;
+						v2809 = consumeExpression(v2809);
 						l_v1516_6(l_v2799_0, l_v1624_0(l_v2799_1, l_v2806_0, v2809));
 					end, 
 					DIVK = function(v2811)
@@ -9493,11 +9659,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2819 = v2820;
 						end;
-						if v1331[v2819] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2819] = true;
-						end;
+						v2819 = consumeExpression(v2819);
 						l_v1516_7(l_v2812_0, l_v1624_1(l_v2812_1, v2819, v1548(nil, v2814)));
 					end, 
 					SUBRK = function(v2821)
@@ -9523,11 +9685,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2830 = v2831;
 						end;
-						if v1331[v2830] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2830] = true;
-						end;
+						v2830 = consumeExpression(v2830);
 						l_v1516_8(l_v2822_0, l_v1602_2(l_v2822_1, v2829, v2830));
 					end, 
 					DIVRK = function(v2832)
@@ -9553,11 +9711,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2841 = v2842;
 						end;
-						if v1331[v2841] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2841] = true;
-						end;
+						v2841 = consumeExpression(v2841);
 						l_v1516_9(l_v2833_0, l_v1624_2(l_v2833_1, v2840, v2841));
 					end, 
 					IDIV = function(v2843)
@@ -9579,11 +9733,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2851 = v2852;
 						end;
-						if v1331[v2851] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2851] = true;
-						end;
+						v2851 = consumeExpression(v2851);
 						local l_v2851_0 = v2851;
 						local v2854;
 						if v1389[v2846] then
@@ -9596,11 +9746,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2854 = v2855;
 						end;
-						if v1331[v2854] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2854] = true;
-						end;
+						v2854 = consumeExpression(v2854);
 						l_v1516_10(l_v2844_0, l_v1635_0(l_v2844_1, l_v2851_0, v2854));
 					end, 
 					IDIVK = function(v2856)
@@ -9625,11 +9771,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2864 = v2865;
 						end;
-						if v1331[v2864] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2864] = true;
-						end;
+						v2864 = consumeExpression(v2864);
 						l_v1516_11(l_v2857_0, l_v1635_1(l_v2857_1, v2864, v1548(nil, v2859)));
 					end, 
 					POW = function(v2866)
@@ -9651,11 +9793,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2874 = v2875;
 						end;
-						if v1331[v2874] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2874] = true;
-						end;
+						v2874 = consumeExpression(v2874);
 						local l_v2874_0 = v2874;
 						local v2877;
 						if v1389[v2869] then
@@ -9668,11 +9806,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2877 = v2878;
 						end;
-						if v1331[v2877] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2877] = true;
-						end;
+						v2877 = consumeExpression(v2877);
 						l_v1516_12(l_v2867_0, l_v1666_0(l_v2867_1, l_v2874_0, v2877));
 					end, 
 					POWK = function(v2879)
@@ -9697,11 +9831,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2887 = v2888;
 						end;
-						if v1331[v2887] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2887] = true;
-						end;
+						v2887 = consumeExpression(v2887);
 						l_v1516_13(l_v2880_0, l_v1666_1(l_v2880_1, v2887, v1548(nil, v2882)));
 					end, 
 					MOD = function(v2889)
@@ -9723,11 +9853,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2897 = v2898;
 						end;
-						if v1331[v2897] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2897] = true;
-						end;
+						v2897 = consumeExpression(v2897);
 						local l_v2897_0 = v2897;
 						local v2900;
 						if v1389[v2892] then
@@ -9740,11 +9866,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2900 = v2901;
 						end;
-						if v1331[v2900] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2900] = true;
-						end;
+						v2900 = consumeExpression(v2900);
 						l_v1516_14(l_v2890_0, l_v1646_0(l_v2890_1, l_v2897_0, v2900));
 					end, 
 					MODK = function(v2902)
@@ -9769,11 +9891,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2910 = v2911;
 						end;
-						if v1331[v2910] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2910] = true;
-						end;
+						v2910 = consumeExpression(v2910);
 						l_v1516_15(l_v2903_0, l_v1646_1(l_v2903_1, v2910, v1548(nil, v2905)));
 					end, 
 					AND = function(v2912)
@@ -9795,11 +9913,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2920 = v2921;
 						end;
-						if v1331[v2920] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2920] = true;
-						end;
+						v2920 = consumeExpression(v2920);
 						local l_v2920_0 = v2920;
 						local v2923;
 						if v1389[v2915] then
@@ -9812,11 +9926,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2923 = v2924;
 						end;
-						if v1331[v2923] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2923] = true;
-						end;
+						v2923 = consumeExpression(v2923);
 						l_v1516_16(l_v2913_0, l_v1575_0(l_v2913_1, l_v2920_0, v2923));
 					end, 
 					ANDK = function(v2925)
@@ -9838,11 +9948,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2933 = v2934;
 						end;
-						if v1331[v2933] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2933] = true;
-						end;
+						v2933 = consumeExpression(v2933);
 						l_v1516_17(l_v2926_0, l_v1575_1(l_v2926_1, v2933, v1548(nil, v2928)));
 					end, 
 					OR = function(v2935)
@@ -9864,11 +9970,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2943 = v2944;
 						end;
-						if v1331[v2943] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2943] = true;
-						end;
+						v2943 = consumeExpression(v2943);
 						local l_v2943_0 = v2943;
 						local v2946;
 						if v1389[v2938] then
@@ -9881,11 +9983,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2946 = v2947;
 						end;
-						if v1331[v2946] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2946] = true;
-						end;
+						v2946 = consumeExpression(v2946);
 						l_v1516_18(l_v2936_0, l_v1571_0(l_v2936_1, l_v2943_0, v2946));
 					end, 
 					ORK = function(v2948)
@@ -9907,11 +10005,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2956 = v2957;
 						end;
-						if v1331[v2956] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2956] = true;
-						end;
+						v2956 = consumeExpression(v2956);
 						l_v1516_19(l_v2949_0, l_v1571_1(l_v2949_1, v2956, v1548(nil, v2951)));
 					end, 
 					CONCAT = function(v2958)
@@ -9931,11 +10025,7 @@ local function v4318(v1125, v1126)
 								end;
 								v2964 = v2965;
 							end;
-							if v1331[v2964] then
-								v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-							else
-								v1331[v2964] = true;
-							end;
+							v2964 = consumeExpression(v2964);
 							table.insert(v2962, v2964);
 						end;
 						v1516(v2959, v1679(v2959, v2962));
@@ -9958,11 +10048,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2973 = v2974;
 						end;
-						if v1331[v2973] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2973] = true;
-						end;
+						v2973 = consumeExpression(v2973);
 						l_v1516_20(l_v2967_0, l_v1649_0(l_v2967_1, v2973));
 					end, 
 					MINUS = function(v2975)
@@ -9983,11 +10069,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2982 = v2983;
 						end;
-						if v1331[v2982] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2982] = true;
-						end;
+						v2982 = consumeExpression(v2982);
 						l_v1516_21(l_v2976_0, l_v1652_0(l_v2976_1, v2982));
 					end, 
 					LENGTH = function(v2984)
@@ -10008,11 +10090,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2991 = v2992;
 						end;
-						if v1331[v2991] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2991] = true;
-						end;
+						v2991 = consumeExpression(v2991);
 						l_v1516_22(l_v2985_0, l_v1655_0(l_v2985_1, v2991));
 					end, 
 					NATIVECALL = function(_)
@@ -10102,11 +10180,7 @@ local function v4318(v1125, v1126)
 						end;
 						v3024 = v3025;
 					end;
-					if v1331[v3024] then
-						v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-					else
-						v1331[v3024] = true;
-					end;
+					v3024 = consumeExpression(v3024);
 					l_v1187_0(l_v3021_0, v3024);
 					v1520();
 				end;
@@ -10131,11 +10205,7 @@ local function v4318(v1125, v1126)
 						end;
 						v3034 = v3035;
 					end;
-					if v1331[v3034] then
-						v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-					else
-						v1331[v3034] = true;
-					end;
+					v3034 = consumeExpression(v3034);
 					l_v1187_1(l_v3030_1, v3034);
 					l_v1187_1 = v1187;
 					l_v3030_1 = v3030;
@@ -10149,11 +10219,7 @@ local function v4318(v1125, v1126)
 						end;
 						v3034 = v3036;
 					end;
-					if v1331[v3034] then
-						v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-					else
-						v1331[v3034] = true;
-					end;
+					v3034 = consumeExpression(v3034);
 					l_v1187_1(l_v3030_1, v3034);
 					v1520();
 				end;
@@ -10176,11 +10242,7 @@ local function v4318(v1125, v1126)
 						end;
 						v3044 = v3045;
 					end;
-					if v1331[v3044] then
-						v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-					else
-						v1331[v3044] = true;
-					end;
+					v3044 = consumeExpression(v3044);
 					l_v1187_2(l_v3041_0, v3044);
 					v1520();
 				end;
@@ -10216,11 +10278,7 @@ local function v4318(v1125, v1126)
 							end;
 							v3053 = v3054;
 						end;
-						if v1331[v3053] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v3053] = true;
-						end;
+						v3053 = consumeExpression(v3053);
 						l_v1187_3(l_v3050_0, v3053);
 						l_v1187_3 = v1187;
 						l_v3050_0 = v3050;
@@ -10235,11 +10293,7 @@ local function v4318(v1125, v1126)
 							end;
 							v3053 = v3056;
 						end;
-						if v1331[v3053] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v3053] = true;
-						end;
+						v3053 = consumeExpression(v3053);
 						l_v1187_3(l_v3050_0, v3053);
 						v1520();
 					end, 
@@ -10259,11 +10313,7 @@ local function v4318(v1125, v1126)
 							end;
 							v3063 = v3064;
 						end;
-						if v1331[v3063] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v3063] = true;
-						end;
+						v3063 = consumeExpression(v3063);
 						l_v1187_4(l_v3060_0, v3063);
 						l_v1187_4 = v1187;
 						l_v3060_0 = v3060;
@@ -10278,11 +10328,7 @@ local function v4318(v1125, v1126)
 							end;
 							v3063 = v3066;
 						end;
-						if v1331[v3063] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v3063] = true;
-						end;
+						v3063 = consumeExpression(v3063);
 						l_v1187_4(l_v3060_0, v3063);
 						l_v1187_4 = v1187;
 						l_v3060_0 = v3060;
@@ -10297,11 +10343,7 @@ local function v4318(v1125, v1126)
 							end;
 							v3063 = v3067;
 						end;
-						if v1331[v3063] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v3063] = true;
-						end;
+						v3063 = consumeExpression(v3063);
 						l_v1187_4(l_v3060_0, v3063);
 						assert(v3058);
 						for _ = 1, bit32.band(v3058, 255) do
@@ -10492,7 +10534,7 @@ local function v4318(v1125, v1126)
 								local l__visitor_10 = v3072._visitor;
 								assert(l__visitor_10);
 								local loopCode = l__visitor_10.code;
-								if loopCode.opname == "FORNLOOP" then
+								if loopCode.opname == "FORNLOOP" or loopCode.opname == "FORGLOOP" then
 									local offset = bit32.rshift(loopCode.inst, 16);
 									if offset >= 32768 then offset = offset - 65536 end;
 									local first = loopCode.code_index + 1 + offset;
@@ -10535,7 +10577,9 @@ local function v4318(v1125, v1126)
 								for v3105, v3106 in pairs(l_v3081_1) do
 									v3103[v3105] = v3106;
 								end;
+								activeForLoops[v3081] = true;
 								v3070(v3079, v1364[l_data_6.code], true);
+								activeForLoops[v3081] = nil;
 							else
 								v3081 = {
 									t = "while", 
@@ -10586,7 +10630,7 @@ local function v4318(v1125, v1126)
 									break;
 								end;
 							end;
-							local v3116 = v3014(v3071, l_data_7.condition, v3112, true, l_data_7.condition.type == "and");
+							local v3116 = v3014(v3071, l_data_7.condition, v3112, true, v1129.prefer_nested_conditions and l_data_7.condition.type == "and");
 							local v3117 = {};
 							local bindingsBeforeBranch = table.clone(v1389);
 							local valuesBeforeBranch = table.clone(v1355);
@@ -10595,6 +10639,8 @@ local function v4318(v1125, v1126)
 							local v3118 = nil;
 							if l_data_7.else_ then
 								v3118 = {};
+								v1355 = table.clone(valuesBeforeBranch);
+								v1389 = table.clone(bindingsBeforeBranch);
 								v3070(v3118, v1364[l_data_7.else_], true);
 								local function isLiveAfterBranch(register)
 									local seen = {};
@@ -10649,9 +10695,17 @@ local function v4318(v1125, v1126)
 								end;
 							end;
 							if not l_data_7.else_ then
+								local function pureLogical(expression)
+									if expression.t == "name" or expression.t == "boolean" or expression.t == "nil" or expression.t == "constant" then return true end;
+									if expression.t == "not" then return pureLogical(expression.rhs) end;
+									if expression.t == "and" or expression.t == "or" then return pureLogical(expression.lhs) and pureLogical(expression.rhs) end;
+									if expression.t == "condition" and not expression.rhs then return pureLogical(expression.lhs) end;
+									return false;
+								end;
 								for register, passValue in pairs(passRegisters) do
 									local beforeValue = valuesBeforeBranch[register];
-									if beforeValue and beforeValue.t == "boolean" and beforeValue ~= passValue and (not bindingsBeforeBranch[register] or not v1389[register]) and (passValue.t == "boolean" or passValue.t == "condition" or passValue.t == "and" or passValue.t == "or" or passValue.t == "not") then
+									local reusableBoolean = beforeValue and (beforeValue.t == "boolean" or (beforeValue.t == "not" and pureLogical(beforeValue) and pureLogical(v3116)));
+									if reusableBoolean and beforeValue ~= passValue and (not bindingsBeforeBranch[register] or not v1389[register]) and (passValue.t == "boolean" or passValue.t == "condition" or passValue.t == "and" or passValue.t == "or" or passValue.t == "not") then
 										local names = v1486({var_reg_range={beginning=register,ending=register}});
 										local selected = names[1];
 										selected.attributes.no_inline = true;
@@ -10830,11 +10884,7 @@ local function v4318(v1125, v1126)
 							end;
 							v3150 = v3151;
 						end;
-						if v1331[v3150] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v3150] = true;
-						end;
+						v3150 = consumeExpression(v3150);
 						v3148 = v3150;
 						error("messgage");
 					else
@@ -10856,11 +10906,7 @@ local function v4318(v1125, v1126)
 								end;
 								v3154 = v3155;
 							end;
-							if v1331[v3154] then
-								v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-							else
-								v1331[v3154] = true;
-							end;
+							v3154 = consumeExpression(v3154);
 							v3152 = v3154;
 							error("messagee");
 						else
@@ -10896,7 +10942,7 @@ local function v4318(v1125, v1126)
 				local function collectScopes(lines, parent, owner)
 					scopeParents[lines], scopeOwners[lines] = parent, owner;
 					for _, statement in ipairs(lines) do
-						if statement.t == "define variable" and #statement.names == 1 then
+						if statement.t == "define variable" and not statement.is_assignment then
 							table.insert(definitions, statement);
 						end;
 						if statement.t == "if" then
@@ -10924,7 +10970,12 @@ local function v4318(v1125, v1126)
 					local variable = declaration.names[1];
 					local originalScope = declaration.lines;
 					local targetScope = originalScope;
-					for _, read in ipairs(variable.reads) do
+					local references = {};
+					for _, name in ipairs(declaration.names) do
+						for _, read in ipairs(name.reads) do table.insert(references, read) end;
+						for _, write in ipairs(name.writes) do table.insert(references, write) end;
+					end;
+					for _, read in ipairs(references) do
 						local readScope = read.lines;
 						if readScope and (readScope == v1203 or scopeParents[readScope]) then
 							while targetScope and not isWithin(readScope, targetScope) do
@@ -10939,14 +10990,34 @@ local function v4318(v1125, v1126)
 						local childScope = originalScope;
 						while scopeParents[childScope] ~= targetScope do childScope = scopeParents[childScope]; end;
 						local insertion = table.find(targetScope, scopeOwners[childScope]);
+						local initializer = v1283(true);
+						local alias = declaration.value;
+						if #declaration.names == 1 and alias.t == "name" and #alias.name.writes == 1 then
+							local targetRegisters, sourceRegisters = variable.registers,alias.name.registers;
+							local sourceDefinition = alias.name.writes[1];
+							local scope, crossesLoop = originalScope,false;
+							while scope ~= targetScope do
+								local owner = scopeOwners[scope];
+								if owner and (owner.t == "for" or owner.t == "while" or owner.t == "repeat") then crossesLoop = true end;
+								scope = scopeParents[scope];
+							end;
+							if crossesLoop and targetRegisters and sourceRegisters and targetRegisters.beginning == sourceRegisters.beginning and targetRegisters.ending == sourceRegisters.ending and sourceDefinition.t == "define variable" and isWithin(targetScope,sourceDefinition.lines) then
+								local sourceIndex = table.find(sourceDefinition.lines,sourceDefinition);
+								if sourceDefinition.lines ~= targetScope or (sourceIndex and sourceIndex < insertion) then initializer = alias end;
+							end;
+						end;
 						local currentLines = v1203;
 						v1203 = targetScope;
-						v1387({variable}, v1283(true));
+						v1387(declaration.names, initializer);
 						table.insert(targetScope, insertion, v1363);
 						v1363 = {t="Unknown", reads={}, writes={}};
 						v1203 = currentLines;
-						variable.attributes.no_inline = true;
-						declaration.t, declaration.name, declaration.names = "set variable", variable, nil;
+						for _, name in ipairs(declaration.names) do name.attributes.no_inline = true end;
+						if #declaration.names == 1 then
+							declaration.t, declaration.name, declaration.names = "set variable", variable, nil;
+						else
+							declaration.is_assignment = true;
+						end;
 					end;
 				end;
 				end;
@@ -11568,9 +11639,11 @@ local function v4318(v1125, v1126)
 												v3279.else_ = v3300;
 												if v3296 ~= "empty return" then
 													if v3288 then
+													v3288.lines = l_lines_2;
 														table.insert(l_lines_2, v3288);
 														return;
 													elseif v3292 then
+													v3292.lines = l_lines_2;
 														table.insert(l_lines_2, v3292);
 													end;
 												end;
@@ -11817,7 +11890,12 @@ local function v4318(v1125, v1126)
 					elseif l_l_value_6_0.t == "function" then
 						assert(#v3358.names == 1);
 						l_value_6 = v3358.names[1];
-						assert(l_value_6 == l_l_value_6_0.varname);
+						-- An inlined alias can refer to a function owned by another
+						-- binding. Keep the alias name and the function's ownership.
+						if l_value_6 ~= l_l_value_6_0.varname then
+							v3180(l_l_value_6_0);
+							return;
+						end;
 						local l_name_9 = l_l_value_6_0.name;
 						local l_name_10 = l_value_6.name;
 						if not v1206[l_name_10] then
@@ -12008,6 +12086,20 @@ local function v4318(v1125, v1126)
 				if v3409.init_expr then
 					assert(v3409.init_expr);
 					local l_attributes_0 = v3409.attributes;
+					if l_attributes_0.no_inline and not l_attributes_0.is_upvalue and #v3409.reads == 1 and #v3409.writes == 1 and v3409.init_expr.t == "call" then
+						local definition, use = v3409.writes[1], v3409.reads[1];
+						if definition.lines == use.lines then
+							local definitionIndex, useIndex = table.find(definition.lines,definition), table.find(use.lines,use);
+							if definitionIndex and useIndex == definitionIndex+1 then
+								local call = if use.t == "call" then use else use.value;
+								local method = call and call.t == "call" and call.func;
+								local receiver = method and method.t == "constant index" and method.namecall and method.table;
+								local methodReceiver = receiver and receiver.t == "name" and receiver.name == v3409;
+								local receiverEvaluatesFirst = use.t == "call" or use.t == "define variable" or use.t == "set variable" or use.t == "set global";
+								if methodReceiver and receiverEvaluatesFirst then l_attributes_0.no_inline = nil end;
+							end;
+						end;
+					end;
 					if l_attributes_0.materialized_table and not l_attributes_0.is_upvalue and #v3409.reads == 1 and #v3409.writes == 1 and v3409.init_expr.t == "new table" then
 						local definition, use = v3409.writes[1], v3409.reads[1];
 						if definition.lines == use.lines and use.t ~= "for" and use.t ~= "while" and use.t ~= "repeat" and use.t ~= "if" then
@@ -14231,6 +14323,7 @@ local function v4318(v1125, v1126)
 				end;
 			end;
 			v1128:end_benchmark("Smart Naming");
+			if v1129.compact_temporary_scopes then compactTemporaryScopes(v3176) end;
 			v1128:start_benchmark("Global AST To String");
 			local v3915 = "";
 			local v3916 = if v1129.spaces_in_indentation then string.rep(" ", v1129.spaces_in_indentation) else string.char(9);
@@ -14238,6 +14331,7 @@ local function v4318(v1125, v1126)
 				return string.rep(v3916, #v3917 / #v3916 + 1);
 			end;
 			local v3919 = nil;
+			local allowLeadingSeparator = false;
 			local function prefixNeedsParentheses(expression)
 				while expression.t == "name" and expression.name.override_expr do expression = expression.name.override_expr end;
 				return expression.t == "nil" or expression.t == "boolean" or expression.t == "new table" or expression.t == "function" or (expression.t == "constant" and expression.const.type ~= 4) or (expression.precedence or -100) >= 0;
@@ -14701,14 +14795,14 @@ local function v4318(v1125, v1126)
 					if v1129.mark_reads_and_writes then
 						v3990(v4063.names, v4064);
 					end;
-					v3915 = v3915 .. "local ";
+					if not v4063.is_assignment then v3915 = v3915 .. "local " end;
 					for v4065, v4066 in ipairs(v4063.names) do
 						v3915 = v3915 .. v4066.name;
 						if v4065 < #v4063.names then
 							v3915 = v3915 .. ", ";
 						end;
 					end;
-					if (v1129.show_nil_definitions or v4063.value.t ~= "nil") and not v4063.value.invisible then
+					if v4063.is_assignment or ((v1129.show_nil_definitions or v4063.value.t ~= "nil") and not v4063.value.invisible) then
 						v3915 = v3915 .. " = ";
 						v3919(v4063.value, v4064);
 					end;
@@ -15390,7 +15484,7 @@ local function v4318(v1125, v1126)
 								end;
 							end;
 						end;
-						if v4247 then
+						if v4247 and allowLeadingSeparator then
 							v3915 = v3915 .. ";(";
 						else
 							v3915 = v3915 .. "(";
@@ -15409,21 +15503,31 @@ local function v4318(v1125, v1126)
 				end;
 			end;
 			v3920 = function(v4255, v4256)
+				local previousSeparator = allowLeadingSeparator;
+				local hasPreviousStatement = false;
+				local terminated = false;
 				for _, v4258 in ipairs(v4255) do
+					-- A block cannot execute statements after a direct exit.
+					-- Keep diagnostics even when their neighboring code is dead.
+					if terminated and v4258.t ~= "comment" and v4258.t ~= "unknown jump" then continue end;
 					local v4259 = v4105[v4258.t];
 					if v4259 then
 						if v4258.t ~= "nothing" then
+							allowLeadingSeparator = hasPreviousStatement;
 							v3915 = v3915 .. v4256;
 							v4259(v4258, v4256);
+							if v4258.t ~= "comment" and v4258.t ~= "unknown jump" then hasPreviousStatement = true end;
 							v3915 = v3915 .. "\n";
 							v3923 = v3923 + #v3915;
 							table.insert(v3922, v3915);
 							v3915 = "";
+							if v4258.t == "return" or v4258.t == "break" or v4258.t == "continue" then terminated = true end;
 						end;
 					else
 						error((("Unknown AST line type \"%*\""):format(v4258.t)));
 					end;
 				end;
+				allowLeadingSeparator = previousSeparator;
 			end;
 			local v4260 = table.create(#v3176);
 			for _, v4262 in ipairs(v3176) do
@@ -15605,12 +15709,12 @@ local function v4318(v1125, v1126)
 			return v4322;
 		end;
 	end;
-	local function v4328(v4327)
+	local function v4328(v4327, settings)
 		if type(v4327) == "string" then
-			return v4318(v4327);
+			return v4318(v4327, settings);
 		else
 			assert(l_getscriptbytecode_0, "getscriptbytecode was undefined");
-			return v4318(l_getscriptbytecode_0(v4327));
+			return v4318(l_getscriptbytecode_0(v4327), settings);
 		end;
 	end;
 	local l_v4328_0 = v4328 --[[ copy: 105 -> 109 ]];
@@ -15624,16 +15728,19 @@ local function v4318(v1125, v1126)
 			return l_prefix_error_0 .. ": After: " .. v4332;
 		end;
 	end;
-	v4328 = function(v4334)
+	local function decompileWithEncoding(v4334, settings)
 		v16 = "vanilla";
-		local v4335 = v4333(v4334);
+		local v4335 = v4333(v4334, settings);
 		local l_v551_0 = v551;
 		-- Failure scores cannot be negative. A zero-score vanilla result wins
 		-- every comparison below unless the existing unknown-opcode tie rule applies.
-		if l_v551_0 == 0 and not string.match(v4335,"Unknown opcode") then return v4335 end;
+		local vanillaFatal = v4335:match("^KONSTANTERROR:") ~= nil;
+		if not vanillaFatal and l_v551_0 == 0 and not string.match(v4335,"Unknown opcode") then return v4335 end;
 		v16 = "mul227";
-		local v4337 = v4333(v4334);
+		local v4337 = v4333(v4334, settings);
 		local l_v551_1 = v551;
+		local encodedFatal = v4337:match("^KONSTANTERROR:") ~= nil;
+		if vanillaFatal ~= encodedFatal then return if vanillaFatal then v4337 else v4335 end;
 		if l_v551_1 < l_v551_0 then
 			return v4337;
 		elseif l_v551_0 < l_v551_1 then
@@ -15643,6 +15750,39 @@ local function v4318(v1125, v1126)
 		else
 			return v4335;
 		end;
+	end;
+	local function summarizeControlFailures(source)
+		if not source:find("CF ANALYSIS FAILED",1,true) then return nil end;
+		local result = {control=0,reused=0,missing=0};
+		for line in source:gmatch("[^\r\n]+") do
+			if line:match("^%s*%-%-") then
+				if line:find("CF ANALYSIS FAILED",1,true) then result.control += 1 end;
+				if line:find("Expression was reused",1,true) then result.reused += 1 end;
+				if line:find("Failed to evaluate expression",1,true) then result.missing += 1 end;
+			end;
+		end;
+		return if result.control > 0 then result else nil;
+	end;
+	v4328 = function(input, options)
+		local source = decompileWithEncoding(input, if options then table.clone(options) else nil);
+		local original = summarizeControlFailures(source);
+		if original and (not options or options.prefer_nested_conditions ~= false) then
+			local fallbackOptions = table.clone(options or {});
+			fallbackOptions.prefer_nested_conditions = false;
+			local alternate = decompileWithEncoding(input, fallbackOptions);
+			local fatal = alternate:match("^KONSTANTERROR:") or alternate:find("Failed to generate AST",1,true) or alternate:find("First try:",1,true);
+			if not fatal then
+				local other = summarizeControlFailures(alternate) or {control=0,reused=0,missing=0};
+				for line in alternate:gmatch("[^\r\n]+") do
+					if other.control == 0 and line:match("^%s*%-%-") then
+						if line:find("Expression was reused",1,true) then other.reused += 1 end;
+						if line:find("Failed to evaluate expression",1,true) then other.missing += 1 end;
+					end;
+				end;
+				if other.control < original.control and other.reused <= original.reused and other.missing <= original.missing then return alternate end;
+			end;
+		end;
+		return source;
 	end;
 	local function v4340(v4339)
 		if type(v4339) == "string" then
@@ -17943,6 +18083,7 @@ local function synsaveinstance(CustomOptions, CustomOptions2)
 		},
 		IgnoreDefaultPlayerScripts = true,
 		SaveBytecode = false,
+		CaptureDecompilerDiagnostics = false,
 
 		IgnoreProperties = {},
 
@@ -18305,7 +18446,7 @@ local function synsaveinstance(CustomOptions, CustomOptions2)
 	local IgnoreSharedStrings = OPTIONS.IgnoreSharedStrings
 	local SharedStringOverwrite = OPTIONS.SharedStringOverwrite
 
-	local cacheName = if OPTIONS.usekonstantdecompiler then "KonstantV14Cache_fe4ac970106d3396" else "scriptcache"
+	local cacheName = if OPTIONS.usekonstantdecompiler then "KonstantV14Cache_8c516080065f7d29" else "scriptcache"
 	local ldeccache = GLOBAL_ENV[cacheName]
 
 	local DecompileIgnoring, ToSaveList, ldecompile, placename, elapse_t, SaveNotCreatableWillBeEnabled, RecoveredScripts
@@ -18607,6 +18748,45 @@ local function synsaveinstance(CustomOptions, CustomOptions2)
 		end
 	end
 
+	local diagnosticCapture = {entries={}, byBytecode={}, unavailable={}}
+	function diagnosticCapture.record(script, bytecode, output)
+		if not OPTIONS.CaptureDecompilerDiagnostics or type(output) ~= "string" then return end
+		local problem = output:find("KONSTANTERROR",1,true) or output:find("KONSTANTWARNING",1,true)
+			or output:find("Failed to decompile",1,true) or output:find("First try:",1,true)
+		if not problem then return end
+		local path = script:GetFullName()
+		if type(bytecode) ~= "string" and getbytecode then
+			local ok, value = getbytecode(script)
+			if ok then bytecode = value end
+		end
+		if type(bytecode) ~= "string" or bytecode == "" then
+			table.insert(diagnosticCapture.unavailable,{path=path,reason="Original bytecode unavailable",diagnostic=output:sub(1,4000)})
+			return
+		end
+		local entry = diagnosticCapture.byBytecode[bytecode]
+		if not entry then
+			local ok, encoded = pcall(base64encode,bytecode)
+			if not ok or type(encoded) ~= "string" then
+				table.insert(diagnosticCapture.unavailable,{path=path,reason="Bytecode encoding failed",diagnostic=output:sub(1,4000)})
+				return
+			end
+			entry = {paths={},bytecodeBase64=encoded,bytecodeBytes=#bytecode,bytecodeVersion=bytecode:byte(1),diagnostic=output:sub(1,4000)}
+			diagnosticCapture.byBytecode[bytecode] = entry
+			table.insert(diagnosticCapture.entries,entry)
+		end
+		if not table.find(entry.paths,path) then table.insert(entry.paths,path) end
+	end
+	function diagnosticCapture.write()
+		if not OPTIONS.CaptureDecompilerDiagnostics then return end
+		if #diagnosticCapture.entries == 0 and #diagnosticCapture.unavailable == 0 then return end
+		local path = placename .. ".decompile-diagnostics.json"
+		local ok, reason = pcall(function()
+			local report = {schemaVersion=1,bytecodeEncoding="base64",build="KonstantV14Cache_8c516080065f7d29",scripts=diagnosticCapture.entries,unavailable=diagnosticCapture.unavailable}
+			writefile(path,service.HttpService:JSONEncode(report))
+		end)
+		if ok then print("Decompiler diagnostics saved: " .. path)
+		else warn("Could not save decompiler diagnostics: " .. tostring(reason)) end
+	end
 	do
 		local Decompiler = if OPTIONS.usekonstantdecompiler then konstantdecompiler.decompile else decompile
 
@@ -18635,6 +18815,7 @@ local function synsaveinstance(CustomOptions, CustomOptions2)
 					end
 
 					if cached then
+						diagnosticCapture.record(script,bytecode,cached)
 						if __DEBUG_MODE then
 							__DEBUG_MODE("Found in Cache", script:GetFullName())
 						end
@@ -18679,6 +18860,7 @@ local function synsaveinstance(CustomOptions, CustomOptions2)
 					end
 				end
 
+				diagnosticCapture.record(script,bytecode,output)
 				return output
 			end
 		else
@@ -19948,6 +20130,7 @@ value = (hasLinkedSource and "-- Original Source: https://assetdelivery.roblox.c
 		local ok, err = xpcall(save_game, function(err)
 			return debug.traceback(err)
 		end)
+		diagnosticCapture.write()
 
 		if SafeMode then
 			service.GuiService:ClearError()
