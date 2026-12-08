@@ -3,8 +3,8 @@
 --!divine-intellect
 -- gfdsgsfd
 
--- Embedded decompiler build 2a3b448867651fa3. No decompiler download is needed.
--- Saver build 0fffc0411eb85198.
+-- Embedded decompiler build 8c516080065f7d29. No decompiler download is needed.
+-- Saver build d1dc4f22782af983.
 local konstantdecompiler = (function()
 -- test
 local l_select_0 = select;
@@ -51,6 +51,7 @@ end;
 local v22 = {
 	use_proto_debugnames = true, 
 	spaces_in_indentation = 4,
+	compact_temporary_scopes = true,
 	show_generated_annotations = false,
 	prefer_nested_conditions = true,
 	show_proto_line_defined = false, 
@@ -1174,6 +1175,102 @@ local function normalizeValueDiamonds(code,count,incoming)
 		pc += size;
 	end;
 	return metadata;
+end;
+local function compactTemporaryScopes(root)
+	local processed = {};
+	local excluded = {reads=true,writes=true,lines=true,parent=true,contributors=true,name=true,names=true,varname=true,func_name=true,attributes=true,registers=true,init_expr=true,override_expr=true,var_list=true,upvalues=true,variables=true,_visitor=true};
+	local function walk(value, visit, seen)
+		if type(value) ~= "table" or seen[value] then return end;
+		seen[value] = true;
+		if value.t then visit(value) end;
+		if value.t == "name" and value.name.override_expr then walk(value.name.override_expr,visit,seen) end;
+		for key, child in pairs(value) do
+			if not excluded[key] then
+				if type(key) == "table" then walk(key,visit,seen) end;
+				if type(child) == "table" then walk(child,visit,seen) end;
+			end;
+		end;
+	end;
+	local compact;
+	compact = function(lines, depth)
+		if processed[lines] then return end;
+		processed[lines] = true;
+		depth = depth or 0;
+		if depth >= 12 then return end;
+		for _, statement in ipairs(lines) do
+			for _, field in ipairs({"code","content","pass","else_"}) do
+				local child = statement[field];
+				if type(child) == "table" and not child.t then compact(child) end;
+			end;
+			for _, branch in ipairs(statement.elseifs or {}) do if branch.pass then compact(branch.pass) end end;
+			walk(statement,function(node) if node.t == "function" and node.ast then compact(node.ast) end end,{});
+		end;
+		local declarations, count, owners, rendered, named = {}, 0, {}, {}, {};
+		for index, statement in ipairs(lines) do
+			local names = if statement.t == "define variable" and not statement.is_assignment then statement.names else if statement.t == "define function" and statement.define_function_type == "local" then {statement.func_name} else nil;
+			if names then
+				declarations[index] = names; count += #names;
+				for _, variable in ipairs(names) do named[variable.name] = variable end;
+			end;
+		end;
+		if count < (if depth > 0 then 12 else 96) then return end;
+		for index, statement in ipairs(lines) do
+			local function reference(variable) if variable then rendered[variable] = math.max(rendered[variable] or 0,index) end end;
+			walk(statement,function(node)
+				owners[node] = math.max(owners[node] or 0,index);
+				if node.t == "name" and not node.name.override_expr then reference(node.name) end;
+				if node.t == "set variable" then reference(node.name) end;
+				if node.t == "define variable" and node.is_assignment then
+					for _, variable in ipairs(node.names) do reference(variable) end;
+				end;
+				if node.t == "define function" and node.define_function_type ~= "local" then
+					reference(node.func_name);
+					if node.path and node.path[1] then reference(named[node.path[1].name]) end;
+				end;
+			end,{});
+		end;
+		local ends = {};
+		for index, names in pairs(declarations) do
+			local last = index;
+			for _, variable in ipairs(names) do
+				last = math.max(last,rendered[variable] or index);
+				for _, references in ipairs({variable.reads,variable.writes}) do
+					for _, reference in ipairs(references or {}) do
+						local owner = owners[reference];
+						if owner then if owner < index then last = #lines else last = math.max(last,owner) end end;
+					end;
+				end;
+			end;
+			ends[index] = last;
+		end;
+		local result, index = {}, 1;
+		while index <= #lines do
+			local finish, locals = ends[index], 0;
+			if finish and finish < #lines then
+				local cursor = index;
+				while cursor <= finish or (locals < 4 and finish < #lines-1) do
+					if cursor > finish then
+						if ends[cursor] and ends[cursor] >= #lines then break end;
+						finish = math.max(cursor,ends[cursor] or cursor);
+					end;
+					if declarations[cursor] then locals += #declarations[cursor]; finish = math.max(finish,ends[cursor]) end;
+					cursor += 1;
+				end;
+			end;
+			if finish and finish < #lines and locals >= 4 then
+				local content = {};
+				for position = index, finish do local statement = lines[position]; statement.lines = content; table.insert(content,statement) end;
+				compact(content,depth+1);
+				table.insert(result,{t="do",lines=lines,reads={},writes={},content=content});
+				index = finish+1;
+			else
+				table.insert(result,lines[index]); index += 1;
+			end;
+		end;
+		table.clear(lines);
+		for position, statement in ipairs(result) do lines[position] = statement end;
+	end;
+	compact(root);
 end;
 local function v296(v226, normalizeComparisons)
 	local v227 = nil;
@@ -6982,7 +7079,7 @@ local function v4318(v1125, v1126)
 				v1348:start_benchmark("Control Flow Analysis");
 				local function v2130(v2131, v2132, v2133)
 					local l_jump_3 = v2131.jump;
-					if l_jump_3 then
+					if l_jump_3 and l_jump_3.type == "goto" then
 						local l_index_1 = v1364[l_jump_3.destination].index;
 						if v2132[l_index_1] then
 							l_jump_3.type = "break";
@@ -7026,7 +7123,22 @@ local function v4318(v1125, v1126)
 						return;
 					end;
 				end;
+				-- A forward jump out of a for-loop is a break. Keep its target
+				-- separate until the loop has been recovered; the latch's exit
+				-- edge is implicit in this graph and cannot prevent that merge.
+				local forLoopLatches = {};
+				for _, visitor in pairs(v1813) do
+					if visitor.for_info then table.insert(forLoopLatches, visitor) end;
+				end;
 				local v2151 = nil;
+				local function orderedControlBlocks(set)
+					local blocks = {};
+					for block in pairs(set) do table.insert(blocks, block) end;
+					table.sort(blocks, function(left, right)
+						return left.hl_index < right.hl_index;
+					end);
+					return blocks;
+				end;
 				local l_v1898_1 = v1898 --[[ copy: 107 -> 190 ]];
 				local l_v1900_1 = v1900 --[[ copy: 109 -> 191 ]];
 				local l_v1910_1 = v1910 --[[ copy: 112 -> 192 ]];
@@ -7043,15 +7155,31 @@ local function v4318(v1125, v1126)
 								local v2162 = v1364[v2161];
 								if #v2162.children == 1 then
 									local v2163 = v1364[v2162.children[1]];
+									local latch = v2163._visitor;
+									if latch and latch.for_info and #v2163.parents == 1 and #v2163.children == 1 and v2163.children[1] == v2162.hl_index and v2162.index == latch.destination then
+										-- Branches to this latch are continues within the same
+										-- loop, rather than external entries that block folding.
+										v2130(v2162, {}, {[latch.index] = true});
+									end;
 									if v2163 ~= v2162 and not (table.find(v2163.children, v2163.hl_index) and true or false) and #v2163.parents <= 1 and #v2163.jumped_to_by <= 0 and v2163.index >= v2162.index then
 										local v2164 = if v2162.type == "sequential" then v1364[v2162.data[#v2162.data]] else v2162;
+										local crossesLoopLatch = false;
+										for _, latch in ipairs(forLoopLatches) do
+											if v2162.index >= latch.destination and v2162.index + v2162.length <= latch.index and v2163.index > latch.index then
+												crossesLoopLatch = true;
+												break;
+											end;
+										end;
+										if crossesLoopLatch then continue end;
 										if l_v1900_1[v2164] then
 											local l_data_1 = v2164.data;
 											local v2166 = v1364[l_data_1.pass];
 											if v2166 then
 												local l_jump_6 = v2166.jump;
 												assert(l_jump_6);
-												if not (not (l_jump_6.type == "goto") or v2166.index == 0) then
+													local latch = v2163._visitor;
+													local closesForLoop = latch and latch.for_info and v2162.index >= latch.destination and v1364[l_jump_6.destination].index > latch.index;
+													if not (not (l_jump_6.type == "goto") or v2166.index == 0) and not closesForLoop then
 													continue;
 												end;
 											end;
@@ -7235,7 +7363,7 @@ local function v4318(v1125, v1126)
 										local v2192 = {
 											v2178
 										};
-										for v2193 in pairs(v2189) do
+										for _, v2193 in ipairs(orderedControlBlocks(v2189)) do
 											table.insert(v2192, v2193);
 										end;
 										v1918(v2191, v2192);
@@ -7256,7 +7384,7 @@ local function v4318(v1125, v1126)
 								end;
 							end;
 						end;
-						for v2194 in pairs(table.clone(v1900)) do
+						for _, v2194 in ipairs(orderedControlBlocks(v1900)) do
 							if #v2194.children == 1 then
 								v1901();
 								local v2195 = v1364[v2194.children[1]];
@@ -7711,6 +7839,7 @@ local function v4318(v1125, v1126)
 				v1962 = function(v2319, v2320, v2321, v2322)
 					local v2323 = {
 						hl_index = v2319, 
+						scope_index = if v2321 then v2319 else v2320.scope_index,
 						depth = if v2321 then v2320.depth + 1 else v2320.depth, 
 						parent = if v2321 then v2320 else v2320.parent, 
 						last_loop = v2320.last_loop
@@ -7790,7 +7919,16 @@ local function v4318(v1125, v1126)
 								v2361 = v2353 <= l_ending_5;
 							end;
 							if v2361 then
-								if not (v2352.location.depth <= v2357.definition_location.depth) or v2352.location.hl_index == v2357.definition_location.hl_index then
+								local inDefinitionScope = false;
+								local location = v2352.location;
+								while location do
+									if location.scope_index ~= nil and location.scope_index == v2357.definition_location.scope_index then
+										inDefinitionScope = true;
+										break;
+									end;
+									location = location.parent;
+								end;
+								if inDefinitionScope then
 									return v2357;
 								else
 									v2361 = v2357.register_range;
@@ -8347,6 +8485,7 @@ local function v4318(v1125, v1126)
 					local l_location_8 = v2509.location;
 					local v2516 = {
 						hl_index = l_hl_index_6, 
+						scope_index = if v2512 then l_hl_index_6 else l_location_8.scope_index,
 						depth = if v2512 then l_location_8.depth + 1 else l_location_8.depth, 
 						parent = if v2512 then l_location_8 else l_location_8.parent, 
 						last_loop = l_location_8.last_loop
@@ -8443,7 +8582,7 @@ local function v4318(v1125, v1126)
 							end;
 							l_location_8.variables = v2516;
 							v2062[l_location_8] = true;
-							v1957(v2520.demands, l_location_8.variables_reg_range, v2510.index, v2509.location, nil, true);
+							v1957(v2520.demands, l_location_8.variables_reg_range, v2510.index, v1962(l_hl_index_6.code, v2509.location, true, true), nil, true);
 						end;
 						v2066(v2520, v1364[l_hl_index_6.code], v2510, true, true);
 						v2019(v2509, v2520);
@@ -8461,6 +8600,7 @@ local function v4318(v1125, v1126)
 						local l_location_9 = v2542.location;
 						v2546 = {
 							hl_index = l_hl_index_7, 
+							scope_index = if v2545 then l_hl_index_7 else l_location_9.scope_index,
 							depth = if v2545 then l_location_9.depth + 1 else l_location_9.depth, 
 							parent = if v2545 then l_location_9 else l_location_9.parent, 
 							last_loop = l_location_9.last_loop
@@ -8473,6 +8613,7 @@ local function v4318(v1125, v1126)
 						local l_location_10 = v2542.location;
 						v2546 = {
 							hl_index = l_hl_index_8, 
+							scope_index = if v2545 then l_hl_index_8 else l_location_10.scope_index,
 							depth = if v2545 then l_location_10.depth + 1 else l_location_10.depth, 
 							parent = if v2545 then l_location_10 else l_location_10.parent, 
 							last_loop = l_location_10.last_loop
@@ -8525,6 +8666,7 @@ local function v4318(v1125, v1126)
 					v2062 = {};
 					local v2554 = {
 						hl_index = v2087.hl_index, 
+						scope_index = v2087.hl_index,
 						depth = 0, 
 						parent = nil
 					};
@@ -10800,7 +10942,7 @@ local function v4318(v1125, v1126)
 				local function collectScopes(lines, parent, owner)
 					scopeParents[lines], scopeOwners[lines] = parent, owner;
 					for _, statement in ipairs(lines) do
-						if statement.t == "define variable" and #statement.names == 1 then
+						if statement.t == "define variable" and not statement.is_assignment then
 							table.insert(definitions, statement);
 						end;
 						if statement.t == "if" then
@@ -10828,7 +10970,12 @@ local function v4318(v1125, v1126)
 					local variable = declaration.names[1];
 					local originalScope = declaration.lines;
 					local targetScope = originalScope;
-					for _, read in ipairs(variable.reads) do
+					local references = {};
+					for _, name in ipairs(declaration.names) do
+						for _, read in ipairs(name.reads) do table.insert(references, read) end;
+						for _, write in ipairs(name.writes) do table.insert(references, write) end;
+					end;
+					for _, read in ipairs(references) do
 						local readScope = read.lines;
 						if readScope and (readScope == v1203 or scopeParents[readScope]) then
 							while targetScope and not isWithin(readScope, targetScope) do
@@ -10845,7 +10992,7 @@ local function v4318(v1125, v1126)
 						local insertion = table.find(targetScope, scopeOwners[childScope]);
 						local initializer = v1283(true);
 						local alias = declaration.value;
-						if alias.t == "name" and #alias.name.writes == 1 then
+						if #declaration.names == 1 and alias.t == "name" and #alias.name.writes == 1 then
 							local targetRegisters, sourceRegisters = variable.registers,alias.name.registers;
 							local sourceDefinition = alias.name.writes[1];
 							local scope, crossesLoop = originalScope,false;
@@ -10861,12 +11008,16 @@ local function v4318(v1125, v1126)
 						end;
 						local currentLines = v1203;
 						v1203 = targetScope;
-						v1387({variable}, initializer);
+						v1387(declaration.names, initializer);
 						table.insert(targetScope, insertion, v1363);
 						v1363 = {t="Unknown", reads={}, writes={}};
 						v1203 = currentLines;
-						variable.attributes.no_inline = true;
-						declaration.t, declaration.name, declaration.names = "set variable", variable, nil;
+						for _, name in ipairs(declaration.names) do name.attributes.no_inline = true end;
+						if #declaration.names == 1 then
+							declaration.t, declaration.name, declaration.names = "set variable", variable, nil;
+						else
+							declaration.is_assignment = true;
+						end;
 					end;
 				end;
 				end;
@@ -11488,9 +11639,11 @@ local function v4318(v1125, v1126)
 												v3279.else_ = v3300;
 												if v3296 ~= "empty return" then
 													if v3288 then
+													v3288.lines = l_lines_2;
 														table.insert(l_lines_2, v3288);
 														return;
 													elseif v3292 then
+													v3292.lines = l_lines_2;
 														table.insert(l_lines_2, v3292);
 													end;
 												end;
@@ -14170,6 +14323,7 @@ local function v4318(v1125, v1126)
 				end;
 			end;
 			v1128:end_benchmark("Smart Naming");
+			if v1129.compact_temporary_scopes then compactTemporaryScopes(v3176) end;
 			v1128:start_benchmark("Global AST To String");
 			local v3915 = "";
 			local v3916 = if v1129.spaces_in_indentation then string.rep(" ", v1129.spaces_in_indentation) else string.char(9);
@@ -14641,14 +14795,14 @@ local function v4318(v1125, v1126)
 					if v1129.mark_reads_and_writes then
 						v3990(v4063.names, v4064);
 					end;
-					v3915 = v3915 .. "local ";
+					if not v4063.is_assignment then v3915 = v3915 .. "local " end;
 					for v4065, v4066 in ipairs(v4063.names) do
 						v3915 = v3915 .. v4066.name;
 						if v4065 < #v4063.names then
 							v3915 = v3915 .. ", ";
 						end;
 					end;
-					if (v1129.show_nil_definitions or v4063.value.t ~= "nil") and not v4063.value.invisible then
+					if v4063.is_assignment or ((v1129.show_nil_definitions or v4063.value.t ~= "nil") and not v4063.value.invisible) then
 						v3915 = v3915 .. " = ";
 						v3919(v4063.value, v4064);
 					end;
@@ -15351,7 +15505,11 @@ local function v4318(v1125, v1126)
 			v3920 = function(v4255, v4256)
 				local previousSeparator = allowLeadingSeparator;
 				local hasPreviousStatement = false;
+				local terminated = false;
 				for _, v4258 in ipairs(v4255) do
+					-- A block cannot execute statements after a direct exit.
+					-- Keep diagnostics even when their neighboring code is dead.
+					if terminated and v4258.t ~= "comment" and v4258.t ~= "unknown jump" then continue end;
 					local v4259 = v4105[v4258.t];
 					if v4259 then
 						if v4258.t ~= "nothing" then
@@ -15363,6 +15521,7 @@ local function v4318(v1125, v1126)
 							v3923 = v3923 + #v3915;
 							table.insert(v3922, v3915);
 							v3915 = "";
+							if v4258.t == "return" or v4258.t == "break" or v4258.t == "continue" then terminated = true end;
 						end;
 					else
 						error((("Unknown AST line type \"%*\""):format(v4258.t)));
@@ -18287,7 +18446,7 @@ local function synsaveinstance(CustomOptions, CustomOptions2)
 	local IgnoreSharedStrings = OPTIONS.IgnoreSharedStrings
 	local SharedStringOverwrite = OPTIONS.SharedStringOverwrite
 
-	local cacheName = if OPTIONS.usekonstantdecompiler then "KonstantV14Cache_2a3b448867651fa3" else "scriptcache"
+	local cacheName = if OPTIONS.usekonstantdecompiler then "KonstantV14Cache_8c516080065f7d29" else "scriptcache"
 	local ldeccache = GLOBAL_ENV[cacheName]
 
 	local DecompileIgnoring, ToSaveList, ldecompile, placename, elapse_t, SaveNotCreatableWillBeEnabled, RecoveredScripts
@@ -18622,7 +18781,7 @@ local function synsaveinstance(CustomOptions, CustomOptions2)
 		if #diagnosticCapture.entries == 0 and #diagnosticCapture.unavailable == 0 then return end
 		local path = placename .. ".decompile-diagnostics.json"
 		local ok, reason = pcall(function()
-			local report = {schemaVersion=1,bytecodeEncoding="base64",build="KonstantV14Cache_2a3b448867651fa3",scripts=diagnosticCapture.entries,unavailable=diagnosticCapture.unavailable}
+			local report = {schemaVersion=1,bytecodeEncoding="base64",build="KonstantV14Cache_8c516080065f7d29",scripts=diagnosticCapture.entries,unavailable=diagnosticCapture.unavailable}
 			writefile(path,service.HttpService:JSONEncode(report))
 		end)
 		if ok then print("Decompiler diagnostics saved: " .. path)
