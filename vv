@@ -3,8 +3,8 @@
 --!divine-intellect
 -- gfdsgsfd
 
--- Embedded decompiler build fe4ac970106d3396. No decompiler download is needed.
--- Saver build 7159f80b85c316e4.
+-- Embedded decompiler build 967c46baa8d33874. No decompiler download is needed.
+-- Saver build b89c6196b2ac3ecb.
 local konstantdecompiler = (function()
 -- test
 local l_select_0 = select;
@@ -10939,9 +10939,25 @@ local function v4318(v1125, v1126)
 						local childScope = originalScope;
 						while scopeParents[childScope] ~= targetScope do childScope = scopeParents[childScope]; end;
 						local insertion = table.find(targetScope, scopeOwners[childScope]);
+						local initializer = v1283(true);
+						local alias = declaration.value;
+						if alias.t == "name" and #variable.writes == 1 and #alias.name.writes == 1 then
+							local targetRegisters, sourceRegisters = variable.registers,alias.name.registers;
+							local sourceDefinition = alias.name.writes[1];
+							local scope, crossesLoop = originalScope,false;
+							while scope ~= targetScope do
+								local owner = scopeOwners[scope];
+								if owner and (owner.t == "for" or owner.t == "while" or owner.t == "repeat") then crossesLoop = true end;
+								scope = scopeParents[scope];
+							end;
+							if crossesLoop and targetRegisters and sourceRegisters and targetRegisters.beginning == sourceRegisters.beginning and targetRegisters.ending == sourceRegisters.ending and sourceDefinition.t == "define variable" and isWithin(targetScope,sourceDefinition.lines) then
+								local sourceIndex = table.find(sourceDefinition.lines,sourceDefinition);
+								if sourceDefinition.lines ~= targetScope or (sourceIndex and sourceIndex < insertion) then initializer = alias end;
+							end;
+						end;
 						local currentLines = v1203;
 						v1203 = targetScope;
-						v1387({variable}, v1283(true));
+						v1387({variable}, initializer);
 						table.insert(targetScope, insertion, v1363);
 						v1363 = {t="Unknown", reads={}, writes={}};
 						v1203 = currentLines;
@@ -14238,6 +14254,7 @@ local function v4318(v1125, v1126)
 				return string.rep(v3916, #v3917 / #v3916 + 1);
 			end;
 			local v3919 = nil;
+			local allowLeadingSeparator = false;
 			local function prefixNeedsParentheses(expression)
 				while expression.t == "name" and expression.name.override_expr do expression = expression.name.override_expr end;
 				return expression.t == "nil" or expression.t == "boolean" or expression.t == "new table" or expression.t == "function" or (expression.t == "constant" and expression.const.type ~= 4) or (expression.precedence or -100) >= 0;
@@ -15390,7 +15407,7 @@ local function v4318(v1125, v1126)
 								end;
 							end;
 						end;
-						if v4247 then
+						if v4247 and allowLeadingSeparator then
 							v3915 = v3915 .. ";(";
 						else
 							v3915 = v3915 .. "(";
@@ -15409,12 +15426,16 @@ local function v4318(v1125, v1126)
 				end;
 			end;
 			v3920 = function(v4255, v4256)
+				local previousSeparator = allowLeadingSeparator;
+				local hasPreviousStatement = false;
 				for _, v4258 in ipairs(v4255) do
 					local v4259 = v4105[v4258.t];
 					if v4259 then
 						if v4258.t ~= "nothing" then
+							allowLeadingSeparator = hasPreviousStatement;
 							v3915 = v3915 .. v4256;
 							v4259(v4258, v4256);
+							if v4258.t ~= "comment" and v4258.t ~= "unknown jump" then hasPreviousStatement = true end;
 							v3915 = v3915 .. "\n";
 							v3923 = v3923 + #v3915;
 							table.insert(v3922, v3915);
@@ -15424,6 +15445,7 @@ local function v4318(v1125, v1126)
 						error((("Unknown AST line type \"%*\""):format(v4258.t)));
 					end;
 				end;
+				allowLeadingSeparator = previousSeparator;
 			end;
 			local v4260 = table.create(#v3176);
 			for _, v4262 in ipairs(v3176) do
@@ -18305,7 +18327,7 @@ local function synsaveinstance(CustomOptions, CustomOptions2)
 	local IgnoreSharedStrings = OPTIONS.IgnoreSharedStrings
 	local SharedStringOverwrite = OPTIONS.SharedStringOverwrite
 
-	local cacheName = if OPTIONS.usekonstantdecompiler then "KonstantV14Cache_fe4ac970106d3396" else "scriptcache"
+	local cacheName = if OPTIONS.usekonstantdecompiler then "KonstantV14Cache_967c46baa8d33874" else "scriptcache"
 	local ldeccache = GLOBAL_ENV[cacheName]
 
 	local DecompileIgnoring, ToSaveList, ldecompile, placename, elapse_t, SaveNotCreatableWillBeEnabled, RecoveredScripts
