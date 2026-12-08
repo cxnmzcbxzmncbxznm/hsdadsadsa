@@ -4,7 +4,7 @@
 -- gfdsgsfd
 
 -- Embedded decompiler build 967c46baa8d33874. No decompiler download is needed.
--- Saver build b89c6196b2ac3ecb.
+-- Saver build 725e47b5cb63c3f7.
 local konstantdecompiler = (function()
 -- test
 local l_select_0 = select;
@@ -17965,6 +17965,7 @@ local function synsaveinstance(CustomOptions, CustomOptions2)
 		},
 		IgnoreDefaultPlayerScripts = true,
 		SaveBytecode = false,
+		CaptureDecompilerDiagnostics = false,
 
 		IgnoreProperties = {},
 
@@ -18629,6 +18630,45 @@ local function synsaveinstance(CustomOptions, CustomOptions2)
 		end
 	end
 
+	local diagnosticCapture = {entries={}, byBytecode={}, unavailable={}}
+	function diagnosticCapture.record(script, bytecode, output)
+		if not OPTIONS.CaptureDecompilerDiagnostics or type(output) ~= "string" then return end
+		local problem = output:find("KONSTANTERROR",1,true) or output:find("KONSTANTWARNING",1,true)
+			or output:find("Failed to decompile",1,true) or output:find("First try:",1,true)
+		if not problem then return end
+		local path = script:GetFullName()
+		if type(bytecode) ~= "string" and getbytecode then
+			local ok, value = getbytecode(script)
+			if ok then bytecode = value end
+		end
+		if type(bytecode) ~= "string" or bytecode == "" then
+			table.insert(diagnosticCapture.unavailable,{path=path,reason="Original bytecode unavailable",diagnostic=output:sub(1,4000)})
+			return
+		end
+		local entry = diagnosticCapture.byBytecode[bytecode]
+		if not entry then
+			local ok, encoded = pcall(base64encode,bytecode)
+			if not ok or type(encoded) ~= "string" then
+				table.insert(diagnosticCapture.unavailable,{path=path,reason="Bytecode encoding failed",diagnostic=output:sub(1,4000)})
+				return
+			end
+			entry = {paths={},bytecodeBase64=encoded,bytecodeBytes=#bytecode,bytecodeVersion=bytecode:byte(1),diagnostic=output:sub(1,4000)}
+			diagnosticCapture.byBytecode[bytecode] = entry
+			table.insert(diagnosticCapture.entries,entry)
+		end
+		if not table.find(entry.paths,path) then table.insert(entry.paths,path) end
+	end
+	function diagnosticCapture.write()
+		if not OPTIONS.CaptureDecompilerDiagnostics then return end
+		if #diagnosticCapture.entries == 0 and #diagnosticCapture.unavailable == 0 then return end
+		local path = placename .. ".decompile-diagnostics.json"
+		local ok, reason = pcall(function()
+			local report = {schemaVersion=1,bytecodeEncoding="base64",build="KonstantV14DevelopmentCache",scripts=diagnosticCapture.entries,unavailable=diagnosticCapture.unavailable}
+			writefile(path,service.HttpService:JSONEncode(report))
+		end)
+		if ok then print("Decompiler diagnostics saved: " .. path)
+		else warn("Could not save decompiler diagnostics: " .. tostring(reason)) end
+	end
 	do
 		local Decompiler = if OPTIONS.usekonstantdecompiler then konstantdecompiler.decompile else decompile
 
@@ -18657,6 +18697,7 @@ local function synsaveinstance(CustomOptions, CustomOptions2)
 					end
 
 					if cached then
+						diagnosticCapture.record(script,bytecode,cached)
 						if __DEBUG_MODE then
 							__DEBUG_MODE("Found in Cache", script:GetFullName())
 						end
@@ -18701,6 +18742,7 @@ local function synsaveinstance(CustomOptions, CustomOptions2)
 					end
 				end
 
+				diagnosticCapture.record(script,bytecode,output)
 				return output
 			end
 		else
@@ -19970,6 +20012,7 @@ value = (hasLinkedSource and "-- Original Source: https://assetdelivery.roblox.c
 		local ok, err = xpcall(save_game, function(err)
 			return debug.traceback(err)
 		end)
+		diagnosticCapture.write()
 
 		if SafeMode then
 			service.GuiService:ClearError()
