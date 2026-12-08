@@ -3,8 +3,8 @@
 --!divine-intellect
 -- gfdsgsfd
 
--- Embedded decompiler build 731aa67193e8d68c. No decompiler download is needed.
--- Saver build fdfa8324cf5879ed.
+-- Embedded decompiler build 2a3b448867651fa3. No decompiler download is needed.
+-- Saver build 0fffc0411eb85198.
 local konstantdecompiler = (function()
 -- test
 local l_select_0 = select;
@@ -4518,6 +4518,20 @@ local function v4318(v1125, v1126)
 				v1363 = v1205(v1373);
 				v1368(v1372);
 			end;
+			local function consumeExpression(expression)
+				if v1331[expression] then
+					if expression.t == "name" then
+						expression = v1299(expression.name);
+					elseif expression.t == "constant" or expression.t == "boolean" or expression.t == "nil" then
+						expression = table.clone(expression);
+					else
+						v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
+						return expression;
+					end;
+				end;
+				v1331[expression] = true;
+				return expression;
+			end;
 			local v1375 = nil;
 			local function v1378(v1376, _)
 				return v1375(v1376, (v1283(true)));
@@ -4562,6 +4576,7 @@ local function v4318(v1125, v1126)
 			end;
 			local v1388 = nil;
 			local v1389 = {};
+			local activeForLoops = {};
 			local v1390 = {};
 			local referenceCapturedRegisters = {};
 			local function _(v1391, v1392)
@@ -4689,11 +4704,7 @@ local function v4318(v1125, v1126)
 					end;
 					v1443 = v1444;
 				end;
-				if v1331[v1443] then
-					v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-				else
-					v1331[v1443] = true;
-				end;
+				v1443 = consumeExpression(v1443);
 				local l_v1443_0 = v1443;
 				v1363 = {
 					t = "set table", 
@@ -4731,11 +4742,7 @@ local function v4318(v1125, v1126)
 						elseif v1452.t == "constant" or v1452.t == "boolean" or v1452.t == "nil" then
 							v1452 = table.clone(v1452);
 						end;
-						if v1331[v1452] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v1452] = true;
-						end;
+						v1452 = consumeExpression(v1452);
 						local l_v1452_0 = v1452;
 						v1187(v1450, l_v1452_0);
 						table.insert(v1449, l_v1452_0);
@@ -4758,11 +4765,7 @@ local function v4318(v1125, v1126)
 						elseif v1456.t == "constant" or v1456.t == "boolean" or v1456.t == "nil" then
 							v1456 = table.clone(v1456);
 						end;
-						if v1331[v1456] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v1456] = true;
-						end;
+						v1456 = consumeExpression(v1456);
 						local l_v1456_0 = v1456;
 						v1187(v1450, l_v1456_0);
 						table.insert(v1449, l_v1456_0);
@@ -4903,14 +4906,43 @@ local function v4318(v1125, v1126)
 				end;
 			end;
 			local function v1516(v1497, v1498)
+				local counts = v1346.expression_consumption_counts;
+				if not counts then
+					counts = {};
+					local instructions, pending, pc, savedTop = {}, {}, 0, v298;
+					while pc <= v1354 do
+						local word = l_code_1[pc];
+						local info = v181[bit32.band(word,255)];
+						local access = instructionRegisterAccess[info.opname];
+						local reads, writes = {}, {};
+						if access then reads,writes = access({inst=word,aux=l_code_1[pc+1],boolean_comparison=v1346.boolean_comparisons[pc],value_selection=v1346.value_selections[pc]}) end;
+						table.insert(instructions,{pc=pc,reads=reads,writes=writes});
+						pc += info.size;
+					end;
+					v298 = savedTop;
+					for index = #instructions, 1, -1 do
+						local instruction = instructions[index];
+						local destinations = {};
+						for _, register in ipairs(instruction.writes) do
+							destinations[register] = pending[register] or 0;
+							pending[register] = nil;
+						end;
+						counts[instruction.pc] = destinations;
+						for _, register in ipairs(instruction.reads) do pending[register] = math.min(2,(pending[register] or 0)+1) end;
+					end;
+					v1346.expression_consumption_counts = counts;
+				end;
 				local v1499 = v1357[v1358];
 				assert(not v1487);
 				v1487 = true;
 				local v1500 = v1389[v1497];
+				if v1500 and v1500.init_expr and v1500.init_expr.t == "for" and not activeForLoops[v1500.init_expr] then
+					v1389[v1497], v1500 = nil, nil;
+				end;
 				if v1500 and v1390[v1497] then
 					local snapshots = {};
 					for register, expression in pairs(table.clone(v1355)) do
-						if register ~= v1497 and not v1389[register] and expression.reads and table.find(expression.reads,v1500) and expression.t ~= "name" then
+						if register ~= v1497 and not v1389[register] and expression.reads and table.find(expression.reads,v1500) then
 							if snapshots[expression] then
 								v1375(register,snapshots[expression]);
 							else
@@ -5014,6 +5046,13 @@ local function v4318(v1125, v1126)
 						end;
 					end;
 				end;
+				local uses = counts[v1358];
+				if not v1389[v1497] and uses and (uses[v1497] or 0) > 1 and not v1498.varname and v1498.t ~= "name" and v1498.t ~= "constant" and v1498.t ~= "boolean" and v1498.t ~= "nil" then
+					local range = {beginning=v1497,ending=v1497};
+					local names = v1486({var_reg_range=range});
+					names[1].attributes.no_inline = true;
+					v1417(range,v1498,names);
+				end;
 			end;
 			local function v1520()
 				local v1517 = v1357[v1358];
@@ -5049,11 +5088,7 @@ local function v4318(v1125, v1126)
 					end;
 					v1526 = v1527;
 				end;
-				if v1331[v1526] then
-					v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-				else
-					v1331[v1526] = true;
-				end;
+				v1526 = consumeExpression(v1526);
 				local l_v1526_0 = v1526;
 				v1526 = {
 					t = "call", 
@@ -5079,11 +5114,7 @@ local function v4318(v1125, v1126)
 						end;
 						v1532 = v1533;
 					end;
-					if v1331[v1532] then
-						v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-					else
-						v1331[v1532] = true;
-					end;
+					v1532 = consumeExpression(v1532);
 					local l_v1532_0 = v1532;
 					table.insert(v1525, l_v1532_0);
 					v1187(v1526, l_v1532_0);
@@ -5451,11 +5482,7 @@ local function v4318(v1125, v1126)
 					end;
 					v1704 = v1705;
 				end;
-				if v1331[v1704] then
-					v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-				else
-					v1331[v1704] = true;
-				end;
+				v1704 = consumeExpression(v1704);
 				local l_v1704_0 = v1704;
 				v1704 = table.clone(l_v1704_0.reads);
 				local _ = table.clone(l_v1704_0.writes);
@@ -5474,11 +5501,7 @@ local function v4318(v1125, v1126)
 						end;
 						v1712 = v1713;
 					end;
-					if v1331[v1712] then
-						v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-					else
-						v1331[v1712] = true;
-					end;
+					v1712 = consumeExpression(v1712);
 					table.insert(v1703, v1712);
 				end;
 				local v1714 = v1297(l_v1704_0, v1703, v1702 and true or false);
@@ -8821,11 +8844,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2613 = v2614;
 						end;
-						if v1331[v2613] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2613] = true;
-						end;
+						v2613 = consumeExpression(v2613);
 						local l_v2613_0 = v2613;
 						local v2616;
 						if v1389[v2608] then
@@ -8838,11 +8857,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2616 = v2617;
 						end;
-						if v1331[v2616] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2616] = true;
-						end;
+						v2616 = consumeExpression(v2616);
 						l_v1446_0(l_v2609_0, l_v2613_0, v2616);
 						v1365();
 						v1520();
@@ -8870,11 +8885,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2625 = v2626;
 						end;
-						if v1331[v2625] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2625] = true;
-						end;
+						v2625 = consumeExpression(v2625);
 						l_l_constants_1_0(l_v2620_0, v2622, v2625);
 						v1365();
 						v1520();
@@ -8900,11 +8911,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2634 = v2635;
 						end;
-						if v1331[v2634] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2634] = true;
-						end;
+						v2634 = consumeExpression(v2634);
 						l_v1446_1(l_v2629_0, v2633, v2634);
 						v1365();
 						v1520();
@@ -8923,11 +8930,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2639 = v2640;
 						end;
-						if v1331[v2639] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2639] = true;
-						end;
+						v2639 = consumeExpression(v2639);
 						local l_v2639_0 = v2639;
 						local v2642 = bit32.band(bit32.rshift(v2636, 24), 255);
 						if v1389[v2642] then
@@ -8940,11 +8943,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2638 = v2643;
 						end;
-						if v1331[v2638] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2638] = true;
-						end;
+						v2638 = consumeExpression(v2638);
 						v1516(v2637, v1690(v2637, l_v2639_0, v2638));
 					end, 
 					GETTABLEKS = function(v2644)
@@ -8961,11 +8960,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2647 = v2648;
 						end;
-						if v1331[v2647] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2647] = true;
-						end;
+						v2647 = consumeExpression(v2647);
 						local l_v2647_0 = v2647;
 						v2646 = l_constants_1;
 						local v2650 = l_code_1[v1358 + 1];
@@ -8989,11 +8984,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2654 = v2655;
 						end;
-						if v1331[v2654] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2654] = true;
-						end;
+						v2654 = consumeExpression(v2654);
 						local l_v2654_0 = v2654;
 						v2654 = bit32.band(bit32.rshift(v2651, 24), 255) + 1;
 						v1516(v2652, v1690(v2652, l_v2654_0, v1548(nil, {
@@ -9040,11 +9031,7 @@ local function v4318(v1125, v1126)
 								end;
 								v2670 = v2671;
 							end;
-							if v1331[v2670] then
-								v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-							else
-								v1331[v2670] = true;
-							end;
+							v2670 = consumeExpression(v2670);
 							l_v1446_2(l_v2658_0, v2669, v2670);
 							v1365();
 							l_v2661_0 = l_v2661_0 + 1;
@@ -9077,11 +9064,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2682 = v2683;
 						end;
-						if v1331[v2682] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2682] = true;
-						end;
+						v2682 = consumeExpression(v2682);
 						l_v1435_0(l_name_8, v2682);
 						v1365();
 						v1520();
@@ -9127,11 +9110,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2698 = v2699;
 						end;
-						if v1331[v2698] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2698] = true;
-						end;
+						v2698 = consumeExpression(v2698);
 						l_l_constants_1_2(l_v2696_0, v2698);
 						v1365();
 						v1520();
@@ -9320,11 +9299,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2737 = v2738;
 						end;
-						if v1331[v2737] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2737] = true;
-						end;
+						v2737 = consumeExpression(v2737);
 						local l_v2737_0 = v2737;
 						local v2740;
 						if v1389[v2732] then
@@ -9337,11 +9312,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2740 = v2741;
 						end;
-						if v1331[v2740] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2740] = true;
-						end;
+						v2740 = consumeExpression(v2740);
 						l_v1516_0(l_v2730_0, l_v1591_0(l_v2730_1, l_v2737_0, v2740));
 					end, 
 					ADDK = function(v2742)
@@ -9366,11 +9337,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2750 = v2751;
 						end;
-						if v1331[v2750] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2750] = true;
-						end;
+						v2750 = consumeExpression(v2750);
 						l_v1516_1(l_v2743_0, l_v1591_1(l_v2743_1, v2750, v1548(nil, v2745)));
 					end, 
 					SUB = function(v2752)
@@ -9392,11 +9359,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2760 = v2761;
 						end;
-						if v1331[v2760] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2760] = true;
-						end;
+						v2760 = consumeExpression(v2760);
 						local l_v2760_0 = v2760;
 						local v2763;
 						if v1389[v2755] then
@@ -9409,11 +9372,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2763 = v2764;
 						end;
-						if v1331[v2763] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2763] = true;
-						end;
+						v2763 = consumeExpression(v2763);
 						l_v1516_2(l_v2753_0, l_v1602_0(l_v2753_1, l_v2760_0, v2763));
 					end, 
 					SUBK = function(v2765)
@@ -9438,11 +9397,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2773 = v2774;
 						end;
-						if v1331[v2773] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2773] = true;
-						end;
+						v2773 = consumeExpression(v2773);
 						l_v1516_3(l_v2766_0, l_v1602_1(l_v2766_1, v2773, v1548(nil, v2768)));
 					end, 
 					MUL = function(v2775)
@@ -9464,11 +9419,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2783 = v2784;
 						end;
-						if v1331[v2783] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2783] = true;
-						end;
+						v2783 = consumeExpression(v2783);
 						local l_v2783_0 = v2783;
 						local v2786;
 						if v1389[v2778] then
@@ -9481,11 +9432,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2786 = v2787;
 						end;
-						if v1331[v2786] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2786] = true;
-						end;
+						v2786 = consumeExpression(v2786);
 						l_v1516_4(l_v2776_0, l_v1613_0(l_v2776_1, l_v2783_0, v2786));
 					end, 
 					MULK = function(v2788)
@@ -9510,11 +9457,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2796 = v2797;
 						end;
-						if v1331[v2796] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2796] = true;
-						end;
+						v2796 = consumeExpression(v2796);
 						l_v1516_5(l_v2789_0, l_v1613_1(l_v2789_1, v2796, v1548(nil, v2791)));
 					end, 
 					DIV = function(v2798)
@@ -9536,11 +9479,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2806 = v2807;
 						end;
-						if v1331[v2806] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2806] = true;
-						end;
+						v2806 = consumeExpression(v2806);
 						local l_v2806_0 = v2806;
 						local v2809;
 						if v1389[v2801] then
@@ -9553,11 +9492,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2809 = v2810;
 						end;
-						if v1331[v2809] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2809] = true;
-						end;
+						v2809 = consumeExpression(v2809);
 						l_v1516_6(l_v2799_0, l_v1624_0(l_v2799_1, l_v2806_0, v2809));
 					end, 
 					DIVK = function(v2811)
@@ -9582,11 +9517,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2819 = v2820;
 						end;
-						if v1331[v2819] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2819] = true;
-						end;
+						v2819 = consumeExpression(v2819);
 						l_v1516_7(l_v2812_0, l_v1624_1(l_v2812_1, v2819, v1548(nil, v2814)));
 					end, 
 					SUBRK = function(v2821)
@@ -9612,11 +9543,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2830 = v2831;
 						end;
-						if v1331[v2830] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2830] = true;
-						end;
+						v2830 = consumeExpression(v2830);
 						l_v1516_8(l_v2822_0, l_v1602_2(l_v2822_1, v2829, v2830));
 					end, 
 					DIVRK = function(v2832)
@@ -9642,11 +9569,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2841 = v2842;
 						end;
-						if v1331[v2841] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2841] = true;
-						end;
+						v2841 = consumeExpression(v2841);
 						l_v1516_9(l_v2833_0, l_v1624_2(l_v2833_1, v2840, v2841));
 					end, 
 					IDIV = function(v2843)
@@ -9668,11 +9591,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2851 = v2852;
 						end;
-						if v1331[v2851] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2851] = true;
-						end;
+						v2851 = consumeExpression(v2851);
 						local l_v2851_0 = v2851;
 						local v2854;
 						if v1389[v2846] then
@@ -9685,11 +9604,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2854 = v2855;
 						end;
-						if v1331[v2854] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2854] = true;
-						end;
+						v2854 = consumeExpression(v2854);
 						l_v1516_10(l_v2844_0, l_v1635_0(l_v2844_1, l_v2851_0, v2854));
 					end, 
 					IDIVK = function(v2856)
@@ -9714,11 +9629,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2864 = v2865;
 						end;
-						if v1331[v2864] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2864] = true;
-						end;
+						v2864 = consumeExpression(v2864);
 						l_v1516_11(l_v2857_0, l_v1635_1(l_v2857_1, v2864, v1548(nil, v2859)));
 					end, 
 					POW = function(v2866)
@@ -9740,11 +9651,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2874 = v2875;
 						end;
-						if v1331[v2874] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2874] = true;
-						end;
+						v2874 = consumeExpression(v2874);
 						local l_v2874_0 = v2874;
 						local v2877;
 						if v1389[v2869] then
@@ -9757,11 +9664,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2877 = v2878;
 						end;
-						if v1331[v2877] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2877] = true;
-						end;
+						v2877 = consumeExpression(v2877);
 						l_v1516_12(l_v2867_0, l_v1666_0(l_v2867_1, l_v2874_0, v2877));
 					end, 
 					POWK = function(v2879)
@@ -9786,11 +9689,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2887 = v2888;
 						end;
-						if v1331[v2887] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2887] = true;
-						end;
+						v2887 = consumeExpression(v2887);
 						l_v1516_13(l_v2880_0, l_v1666_1(l_v2880_1, v2887, v1548(nil, v2882)));
 					end, 
 					MOD = function(v2889)
@@ -9812,11 +9711,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2897 = v2898;
 						end;
-						if v1331[v2897] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2897] = true;
-						end;
+						v2897 = consumeExpression(v2897);
 						local l_v2897_0 = v2897;
 						local v2900;
 						if v1389[v2892] then
@@ -9829,11 +9724,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2900 = v2901;
 						end;
-						if v1331[v2900] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2900] = true;
-						end;
+						v2900 = consumeExpression(v2900);
 						l_v1516_14(l_v2890_0, l_v1646_0(l_v2890_1, l_v2897_0, v2900));
 					end, 
 					MODK = function(v2902)
@@ -9858,11 +9749,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2910 = v2911;
 						end;
-						if v1331[v2910] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2910] = true;
-						end;
+						v2910 = consumeExpression(v2910);
 						l_v1516_15(l_v2903_0, l_v1646_1(l_v2903_1, v2910, v1548(nil, v2905)));
 					end, 
 					AND = function(v2912)
@@ -9884,11 +9771,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2920 = v2921;
 						end;
-						if v1331[v2920] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2920] = true;
-						end;
+						v2920 = consumeExpression(v2920);
 						local l_v2920_0 = v2920;
 						local v2923;
 						if v1389[v2915] then
@@ -9901,11 +9784,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2923 = v2924;
 						end;
-						if v1331[v2923] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2923] = true;
-						end;
+						v2923 = consumeExpression(v2923);
 						l_v1516_16(l_v2913_0, l_v1575_0(l_v2913_1, l_v2920_0, v2923));
 					end, 
 					ANDK = function(v2925)
@@ -9927,11 +9806,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2933 = v2934;
 						end;
-						if v1331[v2933] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2933] = true;
-						end;
+						v2933 = consumeExpression(v2933);
 						l_v1516_17(l_v2926_0, l_v1575_1(l_v2926_1, v2933, v1548(nil, v2928)));
 					end, 
 					OR = function(v2935)
@@ -9953,11 +9828,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2943 = v2944;
 						end;
-						if v1331[v2943] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2943] = true;
-						end;
+						v2943 = consumeExpression(v2943);
 						local l_v2943_0 = v2943;
 						local v2946;
 						if v1389[v2938] then
@@ -9970,11 +9841,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2946 = v2947;
 						end;
-						if v1331[v2946] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2946] = true;
-						end;
+						v2946 = consumeExpression(v2946);
 						l_v1516_18(l_v2936_0, l_v1571_0(l_v2936_1, l_v2943_0, v2946));
 					end, 
 					ORK = function(v2948)
@@ -9996,11 +9863,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2956 = v2957;
 						end;
-						if v1331[v2956] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2956] = true;
-						end;
+						v2956 = consumeExpression(v2956);
 						l_v1516_19(l_v2949_0, l_v1571_1(l_v2949_1, v2956, v1548(nil, v2951)));
 					end, 
 					CONCAT = function(v2958)
@@ -10020,11 +9883,7 @@ local function v4318(v1125, v1126)
 								end;
 								v2964 = v2965;
 							end;
-							if v1331[v2964] then
-								v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-							else
-								v1331[v2964] = true;
-							end;
+							v2964 = consumeExpression(v2964);
 							table.insert(v2962, v2964);
 						end;
 						v1516(v2959, v1679(v2959, v2962));
@@ -10047,11 +9906,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2973 = v2974;
 						end;
-						if v1331[v2973] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2973] = true;
-						end;
+						v2973 = consumeExpression(v2973);
 						l_v1516_20(l_v2967_0, l_v1649_0(l_v2967_1, v2973));
 					end, 
 					MINUS = function(v2975)
@@ -10072,11 +9927,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2982 = v2983;
 						end;
-						if v1331[v2982] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2982] = true;
-						end;
+						v2982 = consumeExpression(v2982);
 						l_v1516_21(l_v2976_0, l_v1652_0(l_v2976_1, v2982));
 					end, 
 					LENGTH = function(v2984)
@@ -10097,11 +9948,7 @@ local function v4318(v1125, v1126)
 							end;
 							v2991 = v2992;
 						end;
-						if v1331[v2991] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v2991] = true;
-						end;
+						v2991 = consumeExpression(v2991);
 						l_v1516_22(l_v2985_0, l_v1655_0(l_v2985_1, v2991));
 					end, 
 					NATIVECALL = function(_)
@@ -10191,11 +10038,7 @@ local function v4318(v1125, v1126)
 						end;
 						v3024 = v3025;
 					end;
-					if v1331[v3024] then
-						v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-					else
-						v1331[v3024] = true;
-					end;
+					v3024 = consumeExpression(v3024);
 					l_v1187_0(l_v3021_0, v3024);
 					v1520();
 				end;
@@ -10220,11 +10063,7 @@ local function v4318(v1125, v1126)
 						end;
 						v3034 = v3035;
 					end;
-					if v1331[v3034] then
-						v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-					else
-						v1331[v3034] = true;
-					end;
+					v3034 = consumeExpression(v3034);
 					l_v1187_1(l_v3030_1, v3034);
 					l_v1187_1 = v1187;
 					l_v3030_1 = v3030;
@@ -10238,11 +10077,7 @@ local function v4318(v1125, v1126)
 						end;
 						v3034 = v3036;
 					end;
-					if v1331[v3034] then
-						v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-					else
-						v1331[v3034] = true;
-					end;
+					v3034 = consumeExpression(v3034);
 					l_v1187_1(l_v3030_1, v3034);
 					v1520();
 				end;
@@ -10265,11 +10100,7 @@ local function v4318(v1125, v1126)
 						end;
 						v3044 = v3045;
 					end;
-					if v1331[v3044] then
-						v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-					else
-						v1331[v3044] = true;
-					end;
+					v3044 = consumeExpression(v3044);
 					l_v1187_2(l_v3041_0, v3044);
 					v1520();
 				end;
@@ -10305,11 +10136,7 @@ local function v4318(v1125, v1126)
 							end;
 							v3053 = v3054;
 						end;
-						if v1331[v3053] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v3053] = true;
-						end;
+						v3053 = consumeExpression(v3053);
 						l_v1187_3(l_v3050_0, v3053);
 						l_v1187_3 = v1187;
 						l_v3050_0 = v3050;
@@ -10324,11 +10151,7 @@ local function v4318(v1125, v1126)
 							end;
 							v3053 = v3056;
 						end;
-						if v1331[v3053] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v3053] = true;
-						end;
+						v3053 = consumeExpression(v3053);
 						l_v1187_3(l_v3050_0, v3053);
 						v1520();
 					end, 
@@ -10348,11 +10171,7 @@ local function v4318(v1125, v1126)
 							end;
 							v3063 = v3064;
 						end;
-						if v1331[v3063] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v3063] = true;
-						end;
+						v3063 = consumeExpression(v3063);
 						l_v1187_4(l_v3060_0, v3063);
 						l_v1187_4 = v1187;
 						l_v3060_0 = v3060;
@@ -10367,11 +10186,7 @@ local function v4318(v1125, v1126)
 							end;
 							v3063 = v3066;
 						end;
-						if v1331[v3063] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v3063] = true;
-						end;
+						v3063 = consumeExpression(v3063);
 						l_v1187_4(l_v3060_0, v3063);
 						l_v1187_4 = v1187;
 						l_v3060_0 = v3060;
@@ -10386,11 +10201,7 @@ local function v4318(v1125, v1126)
 							end;
 							v3063 = v3067;
 						end;
-						if v1331[v3063] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v3063] = true;
-						end;
+						v3063 = consumeExpression(v3063);
 						l_v1187_4(l_v3060_0, v3063);
 						assert(v3058);
 						for _ = 1, bit32.band(v3058, 255) do
@@ -10624,7 +10435,9 @@ local function v4318(v1125, v1126)
 								for v3105, v3106 in pairs(l_v3081_1) do
 									v3103[v3105] = v3106;
 								end;
+								activeForLoops[v3081] = true;
 								v3070(v3079, v1364[l_data_6.code], true);
+								activeForLoops[v3081] = nil;
 							else
 								v3081 = {
 									t = "while", 
@@ -10929,11 +10742,7 @@ local function v4318(v1125, v1126)
 							end;
 							v3150 = v3151;
 						end;
-						if v1331[v3150] then
-							v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-						else
-							v1331[v3150] = true;
-						end;
+						v3150 = consumeExpression(v3150);
 						v3148 = v3150;
 						error("messgage");
 					else
@@ -10955,11 +10764,7 @@ local function v4318(v1125, v1126)
 								end;
 								v3154 = v3155;
 							end;
-							if v1331[v3154] then
-								v1371(l_prefix_error_1 .. ": Expression was reused, decompilation is incorrect");
-							else
-								v1331[v3154] = true;
-							end;
+							v3154 = consumeExpression(v3154);
 							v3152 = v3154;
 							error("messagee");
 						else
@@ -12128,6 +11933,20 @@ local function v4318(v1125, v1126)
 				if v3409.init_expr then
 					assert(v3409.init_expr);
 					local l_attributes_0 = v3409.attributes;
+					if l_attributes_0.no_inline and not l_attributes_0.is_upvalue and #v3409.reads == 1 and #v3409.writes == 1 and v3409.init_expr.t == "call" then
+						local definition, use = v3409.writes[1], v3409.reads[1];
+						if definition.lines == use.lines then
+							local definitionIndex, useIndex = table.find(definition.lines,definition), table.find(use.lines,use);
+							if definitionIndex and useIndex == definitionIndex+1 then
+								local call = if use.t == "call" then use else use.value;
+								local method = call and call.t == "call" and call.func;
+								local receiver = method and method.t == "constant index" and method.namecall and method.table;
+								local methodReceiver = receiver and receiver.t == "name" and receiver.name == v3409;
+								local receiverEvaluatesFirst = use.t == "call" or use.t == "define variable" or use.t == "set variable" or use.t == "set global";
+								if methodReceiver and receiverEvaluatesFirst then l_attributes_0.no_inline = nil end;
+							end;
+						end;
+					end;
 					if l_attributes_0.materialized_table and not l_attributes_0.is_upvalue and #v3409.reads == 1 and #v3409.writes == 1 and v3409.init_expr.t == "new table" then
 						local definition, use = v3409.writes[1], v3409.reads[1];
 						if definition.lines == use.lines and use.t ~= "for" and use.t ~= "while" and use.t ~= "repeat" and use.t ~= "if" then
@@ -18468,7 +18287,7 @@ local function synsaveinstance(CustomOptions, CustomOptions2)
 	local IgnoreSharedStrings = OPTIONS.IgnoreSharedStrings
 	local SharedStringOverwrite = OPTIONS.SharedStringOverwrite
 
-	local cacheName = if OPTIONS.usekonstantdecompiler then "KonstantV14Cache_731aa67193e8d68c" else "scriptcache"
+	local cacheName = if OPTIONS.usekonstantdecompiler then "KonstantV14Cache_2a3b448867651fa3" else "scriptcache"
 	local ldeccache = GLOBAL_ENV[cacheName]
 
 	local DecompileIgnoring, ToSaveList, ldecompile, placename, elapse_t, SaveNotCreatableWillBeEnabled, RecoveredScripts
@@ -18803,7 +18622,7 @@ local function synsaveinstance(CustomOptions, CustomOptions2)
 		if #diagnosticCapture.entries == 0 and #diagnosticCapture.unavailable == 0 then return end
 		local path = placename .. ".decompile-diagnostics.json"
 		local ok, reason = pcall(function()
-			local report = {schemaVersion=1,bytecodeEncoding="base64",build="KonstantV14Cache_731aa67193e8d68c",scripts=diagnosticCapture.entries,unavailable=diagnosticCapture.unavailable}
+			local report = {schemaVersion=1,bytecodeEncoding="base64",build="KonstantV14Cache_2a3b448867651fa3",scripts=diagnosticCapture.entries,unavailable=diagnosticCapture.unavailable}
 			writefile(path,service.HttpService:JSONEncode(report))
 		end)
 		if ok then print("Decompiler diagnostics saved: " .. path)
