@@ -3,8 +3,8 @@
 --!divine-intellect
 -- gfdsgsfd
 
--- Embedded decompiler build fbeca6b9df578255. No decompiler download is needed.
--- Saver build 12d3d700c8abf4bf.
+-- Embedded decompiler build 4b6774f59f416095. No decompiler download is needed.
+-- Saver build b7dd9ab617acf3f7.
 local konstantdecompiler = (function()
 -- test
 local l_select_0 = select;
@@ -10696,9 +10696,17 @@ local function v4318(v1125, v1126)
 								end;
 							end;
 							if not l_data_7.else_ then
+								local function pureLogical(expression)
+									if expression.t == "name" or expression.t == "boolean" or expression.t == "nil" or expression.t == "constant" then return true end;
+									if expression.t == "not" then return pureLogical(expression.rhs) end;
+									if expression.t == "and" or expression.t == "or" then return pureLogical(expression.lhs) and pureLogical(expression.rhs) end;
+									if expression.t == "condition" and not expression.rhs then return pureLogical(expression.lhs) end;
+									return false;
+								end;
 								for register, passValue in pairs(passRegisters) do
 									local beforeValue = valuesBeforeBranch[register];
-									if beforeValue and beforeValue.t == "boolean" and beforeValue ~= passValue and (not bindingsBeforeBranch[register] or not v1389[register]) and (passValue.t == "boolean" or passValue.t == "condition" or passValue.t == "and" or passValue.t == "or" or passValue.t == "not") then
+									local reusableBoolean = beforeValue and (beforeValue.t == "boolean" or (beforeValue.t == "not" and pureLogical(beforeValue) and pureLogical(v3116)));
+									if reusableBoolean and beforeValue ~= passValue and (not bindingsBeforeBranch[register] or not v1389[register]) and (passValue.t == "boolean" or passValue.t == "condition" or passValue.t == "and" or passValue.t == "or" or passValue.t == "not") then
 										local names = v1486({var_reg_range={beginning=register,ending=register}});
 										local selected = names[1];
 										selected.attributes.no_inline = true;
@@ -15704,10 +15712,13 @@ local function v4318(v1125, v1126)
 		local l_v551_0 = v551;
 		-- Failure scores cannot be negative. A zero-score vanilla result wins
 		-- every comparison below unless the existing unknown-opcode tie rule applies.
-		if l_v551_0 == 0 and not string.match(v4335,"Unknown opcode") then return v4335 end;
+		local vanillaFatal = v4335:match("^KONSTANTERROR:") ~= nil;
+		if not vanillaFatal and l_v551_0 == 0 and not string.match(v4335,"Unknown opcode") then return v4335 end;
 		v16 = "mul227";
 		local v4337 = v4333(v4334, settings);
 		local l_v551_1 = v551;
+		local encodedFatal = v4337:match("^KONSTANTERROR:") ~= nil;
+		if vanillaFatal ~= encodedFatal then return if vanillaFatal then v4337 else v4335 end;
 		if l_v551_1 < l_v551_0 then
 			return v4337;
 		elseif l_v551_0 < l_v551_1 then
@@ -18413,7 +18424,7 @@ local function synsaveinstance(CustomOptions, CustomOptions2)
 	local IgnoreSharedStrings = OPTIONS.IgnoreSharedStrings
 	local SharedStringOverwrite = OPTIONS.SharedStringOverwrite
 
-	local cacheName = if OPTIONS.usekonstantdecompiler then "KonstantV14Cache_fbeca6b9df578255" else "scriptcache"
+	local cacheName = if OPTIONS.usekonstantdecompiler then "KonstantV14Cache_4b6774f59f416095" else "scriptcache"
 	local ldeccache = GLOBAL_ENV[cacheName]
 
 	local DecompileIgnoring, ToSaveList, ldecompile, placename, elapse_t, SaveNotCreatableWillBeEnabled, RecoveredScripts
@@ -18748,7 +18759,7 @@ local function synsaveinstance(CustomOptions, CustomOptions2)
 		if #diagnosticCapture.entries == 0 and #diagnosticCapture.unavailable == 0 then return end
 		local path = placename .. ".decompile-diagnostics.json"
 		local ok, reason = pcall(function()
-			local report = {schemaVersion=1,bytecodeEncoding="base64",build="KonstantV14Cache_fbeca6b9df578255",scripts=diagnosticCapture.entries,unavailable=diagnosticCapture.unavailable}
+			local report = {schemaVersion=1,bytecodeEncoding="base64",build="KonstantV14Cache_4b6774f59f416095",scripts=diagnosticCapture.entries,unavailable=diagnosticCapture.unavailable}
 			writefile(path,service.HttpService:JSONEncode(report))
 		end)
 		if ok then print("Decompiler diagnostics saved: " .. path)
