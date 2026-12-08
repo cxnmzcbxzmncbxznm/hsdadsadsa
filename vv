@@ -3,8 +3,8 @@
 --!divine-intellect
 -- gfdsgsfd
 
--- Embedded decompiler build 967c46baa8d33874. No decompiler download is needed.
--- Saver build 725e47b5cb63c3f7.
+-- Embedded decompiler build 5b6c485115319cb2. No decompiler download is needed.
+-- Saver build 6474ab690b435674.
 local konstantdecompiler = (function()
 -- test
 local l_select_0 = select;
@@ -52,6 +52,7 @@ local v22 = {
 	use_proto_debugnames = true, 
 	spaces_in_indentation = 4,
 	show_generated_annotations = false,
+	prefer_nested_conditions = true,
 	show_proto_line_defined = false, 
 	show_proto_upvalues = false, 
 	show_proto_constants = false, 
@@ -9149,6 +9150,38 @@ local function v4318(v1125, v1126)
 						if v2714 == -1 then
 							v297 = v2712;
 						end;
+						if v2714 > 1 then
+							-- A tuple-producing call is one evaluation, including when its
+							-- first destination register previously held the callee.
+							local range = {beginning = v2712, ending = v2712 + v2714 - 1};
+							local captured = {};
+							for register = range.beginning, range.ending do
+								if referenceCapturedRegisters[register] then captured[register] = v1389[register] end;
+							end;
+							local names = v1486({var_reg_range = range});
+							v1417(range, v2715, names);
+							for register = range.beginning, range.ending do
+								local name = names[register - range.beginning + 1];
+								v1375(register, v1388(register, name));
+								if captured[register] then
+									v1435(captured[register], v1388(register, name));
+									v1365();
+									v1389[register] = captured[register];
+								end;
+							end;
+							local tasks = v1357[v1358];
+							if tasks then
+								for index = #tasks, 1, -1 do
+									local task = tasks[index];
+									local taskRange = task.var_reg_range;
+									if task.type == "defvar" and taskRange.beginning >= range.beginning and taskRange.ending <= range.ending then
+										table.remove(tasks, index);
+									end;
+								end;
+							end;
+							v1520();
+							return;
+						end;
 						if v2714 ~= 0 then
 							v1516(v2712, v2715);
 							-- Evaluate single-result calls before later register writes.
@@ -10492,7 +10525,7 @@ local function v4318(v1125, v1126)
 								local l__visitor_10 = v3072._visitor;
 								assert(l__visitor_10);
 								local loopCode = l__visitor_10.code;
-								if loopCode.opname == "FORNLOOP" then
+								if loopCode.opname == "FORNLOOP" or loopCode.opname == "FORGLOOP" then
 									local offset = bit32.rshift(loopCode.inst, 16);
 									if offset >= 32768 then offset = offset - 65536 end;
 									local first = loopCode.code_index + 1 + offset;
@@ -10586,7 +10619,7 @@ local function v4318(v1125, v1126)
 									break;
 								end;
 							end;
-							local v3116 = v3014(v3071, l_data_7.condition, v3112, true, l_data_7.condition.type == "and");
+							local v3116 = v3014(v3071, l_data_7.condition, v3112, true, v1129.prefer_nested_conditions and l_data_7.condition.type == "and");
 							local v3117 = {};
 							local bindingsBeforeBranch = table.clone(v1389);
 							local valuesBeforeBranch = table.clone(v1355);
@@ -15627,12 +15660,12 @@ local function v4318(v1125, v1126)
 			return v4322;
 		end;
 	end;
-	local function v4328(v4327)
+	local function v4328(v4327, settings)
 		if type(v4327) == "string" then
-			return v4318(v4327);
+			return v4318(v4327, settings);
 		else
 			assert(l_getscriptbytecode_0, "getscriptbytecode was undefined");
-			return v4318(l_getscriptbytecode_0(v4327));
+			return v4318(l_getscriptbytecode_0(v4327), settings);
 		end;
 	end;
 	local l_v4328_0 = v4328 --[[ copy: 105 -> 109 ]];
@@ -15646,15 +15679,15 @@ local function v4318(v1125, v1126)
 			return l_prefix_error_0 .. ": After: " .. v4332;
 		end;
 	end;
-	v4328 = function(v4334)
+	local function decompileWithEncoding(v4334, settings)
 		v16 = "vanilla";
-		local v4335 = v4333(v4334);
+		local v4335 = v4333(v4334, settings);
 		local l_v551_0 = v551;
 		-- Failure scores cannot be negative. A zero-score vanilla result wins
 		-- every comparison below unless the existing unknown-opcode tie rule applies.
 		if l_v551_0 == 0 and not string.match(v4335,"Unknown opcode") then return v4335 end;
 		v16 = "mul227";
-		local v4337 = v4333(v4334);
+		local v4337 = v4333(v4334, settings);
 		local l_v551_1 = v551;
 		if l_v551_1 < l_v551_0 then
 			return v4337;
@@ -15665,6 +15698,39 @@ local function v4318(v1125, v1126)
 		else
 			return v4335;
 		end;
+	end;
+	local function summarizeControlFailures(source)
+		if not source:find("CF ANALYSIS FAILED",1,true) then return nil end;
+		local result = {control=0,reused=0,missing=0};
+		for line in source:gmatch("[^\r\n]+") do
+			if line:match("^%s*%-%-") then
+				if line:find("CF ANALYSIS FAILED",1,true) then result.control += 1 end;
+				if line:find("Expression was reused",1,true) then result.reused += 1 end;
+				if line:find("Failed to evaluate expression",1,true) then result.missing += 1 end;
+			end;
+		end;
+		return if result.control > 0 then result else nil;
+	end;
+	v4328 = function(input, options)
+		local source = decompileWithEncoding(input, if options then table.clone(options) else nil);
+		local original = summarizeControlFailures(source);
+		if original and (not options or options.prefer_nested_conditions ~= false) then
+			local fallbackOptions = table.clone(options or {});
+			fallbackOptions.prefer_nested_conditions = false;
+			local alternate = decompileWithEncoding(input, fallbackOptions);
+			local fatal = alternate:match("^KONSTANTERROR:") or alternate:find("Failed to generate AST",1,true) or alternate:find("First try:",1,true);
+			if not fatal then
+				local other = summarizeControlFailures(alternate) or {control=0,reused=0,missing=0};
+				for line in alternate:gmatch("[^\r\n]+") do
+					if other.control == 0 and line:match("^%s*%-%-") then
+						if line:find("Expression was reused",1,true) then other.reused += 1 end;
+						if line:find("Failed to evaluate expression",1,true) then other.missing += 1 end;
+					end;
+				end;
+				if other.control < original.control and other.reused <= original.reused and other.missing <= original.missing then return alternate end;
+			end;
+		end;
+		return source;
 	end;
 	local function v4340(v4339)
 		if type(v4339) == "string" then
@@ -18328,7 +18394,7 @@ local function synsaveinstance(CustomOptions, CustomOptions2)
 	local IgnoreSharedStrings = OPTIONS.IgnoreSharedStrings
 	local SharedStringOverwrite = OPTIONS.SharedStringOverwrite
 
-	local cacheName = if OPTIONS.usekonstantdecompiler then "KonstantV14Cache_967c46baa8d33874" else "scriptcache"
+	local cacheName = if OPTIONS.usekonstantdecompiler then "KonstantV14Cache_5b6c485115319cb2" else "scriptcache"
 	local ldeccache = GLOBAL_ENV[cacheName]
 
 	local DecompileIgnoring, ToSaveList, ldecompile, placename, elapse_t, SaveNotCreatableWillBeEnabled, RecoveredScripts
@@ -18663,7 +18729,7 @@ local function synsaveinstance(CustomOptions, CustomOptions2)
 		if #diagnosticCapture.entries == 0 and #diagnosticCapture.unavailable == 0 then return end
 		local path = placename .. ".decompile-diagnostics.json"
 		local ok, reason = pcall(function()
-			local report = {schemaVersion=1,bytecodeEncoding="base64",build="KonstantV14DevelopmentCache",scripts=diagnosticCapture.entries,unavailable=diagnosticCapture.unavailable}
+			local report = {schemaVersion=1,bytecodeEncoding="base64",build="KonstantV14Cache_5b6c485115319cb2",scripts=diagnosticCapture.entries,unavailable=diagnosticCapture.unavailable}
 			writefile(path,service.HttpService:JSONEncode(report))
 		end)
 		if ok then print("Decompiler diagnostics saved: " .. path)
