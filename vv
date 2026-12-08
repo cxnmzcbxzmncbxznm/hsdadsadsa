@@ -3,8 +3,8 @@
 --!divine-intellect
 -- gfdsgsfd
 
--- Embedded decompiler build a5439e8b0321459f. No decompiler download is needed.
--- Saver build 535d637f5bbe852c.
+-- Embedded decompiler build 731aa67193e8d68c. No decompiler download is needed.
+-- Saver build fdfa8324cf5879ed.
 local konstantdecompiler = (function()
 -- test
 local l_select_0 = select;
@@ -7627,7 +7627,7 @@ local function v4318(v1125, v1126)
 					end;
 					if v2295 then
 						local l_location_2 = v2285.location;
-						local l_location_3 = v2286.location;
+						local l_location_3 = if v2288 then v2292.location else v2286.location;
 						v2291 = v1897(l_location_2, l_location_3);
 						local v2302 = v1869[v1364[v2291.hl_index].index];
 						v2290 = if v2302._visitor then v2302.index + v2302.length - 2 else v2302.index + v2302.length - 1;
@@ -8480,6 +8480,7 @@ local function v4318(v1125, v1126)
 				v2091 = false;
 				v2129 = {};
 				v2130 = {};
+				local cumulativeDemands = {};
 				while true do
 					v2151 = {};
 					v2039 = v2039 + 1;
@@ -8504,6 +8505,8 @@ local function v4318(v1125, v1126)
 						depth = 0, 
 						parent = nil
 					};
+					v2129 = {};
+					for point, demands in pairs(cumulativeDemands) do v2129[point] = table.clone(demands) end;
 					v2066({
 						reg_src = {}, 
 						reg_all_src = {}, 
@@ -8521,16 +8524,24 @@ local function v4318(v1125, v1126)
 						location = v2554
 					}, v2087, v2087, true);
 					if not next(v2129) then
+						local demandsAdded = false;
 						for _, v2556 in ipairs(v2130) do
 							local _ = v2556.location.parent.hl_index;
-							if not v2129[v2556.info.wanted_definition_point] then
-								v1957(v2129, v2556.info.register_range, v2556.info.wanted_definition_point, v2556.info.definition_location, v2556.info.is_predefinition);
+							local covered = false;
+							local requested = v2556.info.register_range;
+							for _, demand in ipairs(cumulativeDemands[v2556.info.wanted_definition_point] or {}) do
+								local existing = demand.info.register_range;
+								if existing.beginning <= requested.beginning and existing.ending >= requested.ending then covered = true; break end;
+							end;
+							if not covered then
+								v1957(cumulativeDemands, v2556.info.register_range, v2556.info.wanted_definition_point, v2556.info.definition_location, v2556.info.is_predefinition);
+								demandsAdded = true;
 							end;
 						end;
-						if v2039 >= 4 then
-							v2091 = true;
+						if #v2130 == 0 then
 							break;
-						elseif not (#v2130 ~= 0) then
+						elseif not demandsAdded or v2039 >= 4 then
+							v2091 = true;
 							break;
 						end;
 					else
@@ -18457,7 +18468,7 @@ local function synsaveinstance(CustomOptions, CustomOptions2)
 	local IgnoreSharedStrings = OPTIONS.IgnoreSharedStrings
 	local SharedStringOverwrite = OPTIONS.SharedStringOverwrite
 
-	local cacheName = if OPTIONS.usekonstantdecompiler then "KonstantV14Cache_a5439e8b0321459f" else "scriptcache"
+	local cacheName = if OPTIONS.usekonstantdecompiler then "KonstantV14Cache_731aa67193e8d68c" else "scriptcache"
 	local ldeccache = GLOBAL_ENV[cacheName]
 
 	local DecompileIgnoring, ToSaveList, ldecompile, placename, elapse_t, SaveNotCreatableWillBeEnabled, RecoveredScripts
@@ -18792,7 +18803,7 @@ local function synsaveinstance(CustomOptions, CustomOptions2)
 		if #diagnosticCapture.entries == 0 and #diagnosticCapture.unavailable == 0 then return end
 		local path = placename .. ".decompile-diagnostics.json"
 		local ok, reason = pcall(function()
-			local report = {schemaVersion=1,bytecodeEncoding="base64",build="KonstantV14Cache_a5439e8b0321459f",scripts=diagnosticCapture.entries,unavailable=diagnosticCapture.unavailable}
+			local report = {schemaVersion=1,bytecodeEncoding="base64",build="KonstantV14Cache_731aa67193e8d68c",scripts=diagnosticCapture.entries,unavailable=diagnosticCapture.unavailable}
 			writefile(path,service.HttpService:JSONEncode(report))
 		end)
 		if ok then print("Decompiler diagnostics saved: " .. path)
