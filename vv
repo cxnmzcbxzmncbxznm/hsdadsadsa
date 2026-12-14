@@ -3,8 +3,10 @@
 --!divine-intellect
 -- gfdsgsfd
 
+local earlySafeModeSnapshot
+local function initializeSerializer()
 -- Embedded decompiler build 9605483f4cedfd79. No decompiler download is needed.
--- Saver build e6fe6bdc896e2421.
+-- Saver build d48451d471644c1d.
 local konstantdecompiler = (function()
 -- test
 local l_select_0 = select;
@@ -18745,6 +18747,11 @@ local function synsaveinstance(CustomOptions, CustomOptions2)
 	end
 
 	local InstancesOverrides = {}
+	if earlySafeModeSnapshot then
+		for instance, children in pairs(earlySafeModeSnapshot) do
+			InstancesOverrides[instance] = {__Children = children}
+		end
+	end
 	local serverReferences = {}
 	local function collectServerReferences(source)
 		if not OPTIONS.ReferencedServerStructure or type(source) ~= "string" then return end
@@ -20475,7 +20482,9 @@ value = (hasLinkedSource and "-- Original Source: https://assetdelivery.roblox.c
 					}
 				end
 
-				LocalPlayer:Kick("\n[SAFEMODE] Saving in Progress..\nPlease do NOT leave")
+				if not earlySafeModeSnapshot then
+					LocalPlayer:Kick("\n[SAFEMODE] Saving in Progress..\nPlease do NOT leave")
+				end
 				wait_for_render()
 				task.delay(10, service.GuiService.ClearError, service.GuiService)
 			end)
@@ -20568,3 +20577,30 @@ value = (hasLinkedSource and "-- Original Source: https://assetdelivery.roblox.c
 end
 
 return synsaveinstance
+end
+
+local serializer
+return function(options, options2)
+    local settings = if type(options2) == "table" then options2 else options
+    local safeMode = false
+    if type(settings) == "table" then
+        for key, value in pairs(settings) do
+            if type(key) == "string" and string.lower(key) == "safemode" then safeMode = value == true end
+        end
+    end
+    if safeMode then
+        local player = game:GetService("Players").LocalPlayer
+        if player then
+            local snapshot = {[player] = player:GetChildren()}
+            local scripts = player:FindFirstChildOfClass("PlayerScripts")
+            if scripts then
+                snapshot[scripts] = scripts:GetChildren()
+                for _, instance in ipairs(scripts:GetDescendants()) do snapshot[instance] = instance:GetChildren() end
+            end
+            earlySafeModeSnapshot = snapshot
+            player:Kick("Saving in progress. Keep Roblox open until it finishes.")
+        end
+    end
+    if not serializer then serializer = initializeSerializer() end
+    return serializer(options, options2)
+end
