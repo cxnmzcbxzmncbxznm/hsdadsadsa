@@ -8,7 +8,7 @@ local earlyGuiScripts
 local earlyGuiRoots
 local function initializeSerializer()
 -- Embedded decompiler build 9605483f4cedfd79. No decompiler download is needed.
--- Saver build bec442f175560026.
+-- Saver build 42c6167e10f671b8.
 local konstantdecompiler = (function()
 -- test
 local l_select_0 = select;
@@ -20625,11 +20625,26 @@ return function(options, options2)
         local player = game:GetService("Players").LocalPlayer
         local playerGui = player and player:FindFirstChildOfClass("PlayerGui")
         if playerGui then table.insert(containers,1,playerGui) end
+        if modpanel then
+            local function addPages(scripts)
+                if not scripts then return end
+                local ui = scripts:FindFirstChild("UserInterface")
+                local assets = scripts:FindFirstChild("Assets")
+                local temp = assets and assets:FindFirstChild("Temp")
+                local pages = ui and ui:FindFirstChild("Pages")
+                local cachedPages = temp and temp:FindFirstChild("Pages")
+                if pages then table.insert(containers,1,pages) end
+                if cachedPages then table.insert(containers,1,cachedPages) end
+            end
+            addPages(player and player:FindFirstChildOfClass("PlayerScripts"))
+            local starterPlayer = game:GetService("StarterPlayer")
+            addPages(starterPlayer:FindFirstChild("StarterPlayerScripts"))
+        end
         for _, container in ipairs(containers) do
         for _, root in ipairs(container:GetDescendants()) do
             local name = string.lower(root.Name)
             local category = if studiogui and name == "studiogui" then "studiogui" elseif modpanel and (name:find("moderation",1,true) or name:find("modpanel",1,true)) then "modpanel" else nil
-            if category and root:IsA("LayerCollector") and not seenRoots[root] then
+            if category and (root:IsA("LayerCollector") or (category == "modpanel" and root:IsA("GuiObject"))) and not seenRoots[root] then
                 seenRoots[root] = true
                 local descendants = root:GetDescendants()
                 local visuals = 0
@@ -20640,7 +20655,18 @@ return function(options, options2)
                 end
                 captureReport[category].roots += 1
                 captureReport[category].visuals += visuals
-                table.insert(earlyGuiRoots,root)
+                if root:IsA("LayerCollector") then
+                    table.insert(earlyGuiRoots,root)
+                else
+                    -- A page Frame belongs in its existing folder, not StarterGui.
+                    -- Retain each ancestor's children so the captured page stays
+                    -- reachable even if it is removed before serialization.
+                    local ancestor = root.Parent
+                    while ancestor and ancestor ~= game do
+                        if not earlySafeModeSnapshot[ancestor] then earlySafeModeSnapshot[ancestor] = ancestor:GetChildren() end
+                        ancestor = ancestor.Parent
+                    end
+                end
                 earlySafeModeSnapshot[root] = root:GetChildren()
                 for _, instance in ipairs(descendants) do
                     earlySafeModeSnapshot[instance] = instance:GetChildren()
