@@ -4,9 +4,11 @@
 -- gfdsgsfd
 
 local earlySafeModeSnapshot
+local earlyGuiScripts
+local earlyGuiRoots
 local function initializeSerializer()
 -- Embedded decompiler build 9605483f4cedfd79. No decompiler download is needed.
--- Saver build d48451d471644c1d.
+-- Saver build 8b3b7a30f93dd5be.
 local konstantdecompiler = (function()
 -- test
 local l_select_0 = select;
@@ -18478,6 +18480,7 @@ local function synsaveinstance(CustomOptions, CustomOptions2)
 
 		ExtraInstances = {},
 		RuntimeGuisToStarterGui = true,
+		rivalsrace = false,
 		ReferencedServerStructure = true,
 		NilInstances = false,
 		NilInstancesFixes = {},
@@ -18750,6 +18753,13 @@ local function synsaveinstance(CustomOptions, CustomOptions2)
 	if earlySafeModeSnapshot then
 		for instance, children in pairs(earlySafeModeSnapshot) do
 			InstancesOverrides[instance] = {__Children = children}
+		end
+	end
+	if earlyGuiScripts then
+		for instance in pairs(earlyGuiScripts) do
+			local override = InstancesOverrides[instance] or {}
+			override.Properties = {Disabled = true}
+			InstancesOverrides[instance] = override
 		end
 	end
 	local serverReferences = {}
@@ -19497,6 +19507,14 @@ local function synsaveinstance(CustomOptions, CustomOptions2)
 				end
 				table.insert(candidates, instance)
 				runtimeGuiRoots[instance] = true
+			end
+		end
+		if earlyGuiRoots then
+			for _, root in ipairs(earlyGuiRoots) do
+				if not table.find(candidates,root) then
+					table.insert(candidates,root)
+					runtimeGuiRoots[root] = true
+				end
 			end
 		end
 		local children = {}
@@ -20583,15 +20601,34 @@ local serializer
 return function(options, options2)
     local settings = if type(options2) == "table" then options2 else options
     local safeMode = false
+    local rivalsrace = false
     if type(settings) == "table" then
         for key, value in pairs(settings) do
             if type(key) == "string" and string.lower(key) == "safemode" then safeMode = value == true end
+            if type(key) == "string" and string.lower(key) == "rivalsrace" then rivalsrace = value == true end
+        end
+    end
+    if rivalsrace then
+        earlySafeModeSnapshot = earlySafeModeSnapshot or {}
+        earlyGuiScripts = {}
+        earlyGuiRoots = {}
+        for _, root in ipairs(game:GetDescendants()) do
+            local name = string.lower(root.Name)
+            if root:IsA("LayerCollector") and (name == "studiogui" or name:find("moderation",1,true) or name:find("modpanel",1,true)) then
+                table.insert(earlyGuiRoots,root)
+                earlySafeModeSnapshot[root] = root:GetChildren()
+                for _, instance in ipairs(root:GetDescendants()) do
+                    earlySafeModeSnapshot[instance] = instance:GetChildren()
+                    if instance:IsA("LocalScript") then earlyGuiScripts[instance] = true end
+                end
+            end
         end
     end
     if safeMode then
         local player = game:GetService("Players").LocalPlayer
         if player then
-            local snapshot = {[player] = player:GetChildren()}
+            local snapshot = earlySafeModeSnapshot or {}
+            snapshot[player] = player:GetChildren()
             local scripts = player:FindFirstChildOfClass("PlayerScripts")
             if scripts then
                 snapshot[scripts] = scripts:GetChildren()
