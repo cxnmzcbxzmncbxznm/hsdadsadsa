@@ -8,7 +8,7 @@ local earlyGuiScripts
 local earlyGuiRoots
 local function initializeSerializer()
 -- Embedded decompiler build 9605483f4cedfd79. No decompiler download is needed.
--- Saver build 8b3b7a30f93dd5be.
+-- Saver build bec442f175560026.
 local konstantdecompiler = (function()
 -- test
 local l_select_0 = select;
@@ -18481,6 +18481,8 @@ local function synsaveinstance(CustomOptions, CustomOptions2)
 		ExtraInstances = {},
 		RuntimeGuisToStarterGui = true,
 		rivalsrace = false,
+		studiogui = false,
+		modpanel = false,
 		ReferencedServerStructure = true,
 		NilInstances = false,
 		NilInstancesFixes = {},
@@ -20602,26 +20604,50 @@ return function(options, options2)
     local settings = if type(options2) == "table" then options2 else options
     local safeMode = false
     local rivalsrace = false
+    local studiogui, modpanel = false, false
     if type(settings) == "table" then
         for key, value in pairs(settings) do
             if type(key) == "string" and string.lower(key) == "safemode" then safeMode = value == true end
             if type(key) == "string" and string.lower(key) == "rivalsrace" then rivalsrace = value == true end
+            if type(key) == "string" and string.lower(key) == "studiogui" then studiogui = value == true end
+            if type(key) == "string" and string.lower(key) == "modpanel" then modpanel = value == true end
         end
     end
-    if rivalsrace then
+    studiogui, modpanel = studiogui or rivalsrace, modpanel or rivalsrace
+    local captureReport = {studiogui={roots=0,visuals=0,scriptOnly=0},modpanel={roots=0,visuals=0,scriptOnly=0}}
+    if studiogui or modpanel then
         earlySafeModeSnapshot = earlySafeModeSnapshot or {}
         earlyGuiScripts = {}
         earlyGuiRoots = {}
-        for _, root in ipairs(game:GetDescendants()) do
+        local seenRoots = {}
+        -- Search GUI containers, not every part and mesh in the place before kicking.
+        local containers = {game:GetService("StarterGui"),game:GetService("ReplicatedStorage")}
+        local player = game:GetService("Players").LocalPlayer
+        local playerGui = player and player:FindFirstChildOfClass("PlayerGui")
+        if playerGui then table.insert(containers,1,playerGui) end
+        for _, container in ipairs(containers) do
+        for _, root in ipairs(container:GetDescendants()) do
             local name = string.lower(root.Name)
-            if root:IsA("LayerCollector") and (name == "studiogui" or name:find("moderation",1,true) or name:find("modpanel",1,true)) then
+            local category = if studiogui and name == "studiogui" then "studiogui" elseif modpanel and (name:find("moderation",1,true) or name:find("modpanel",1,true)) then "modpanel" else nil
+            if category and root:IsA("LayerCollector") and not seenRoots[root] then
+                seenRoots[root] = true
+                local descendants = root:GetDescendants()
+                local visuals = 0
+                for _, instance in ipairs(descendants) do if instance:IsA("GuiObject") then visuals += 1 end end
+                if visuals == 0 then
+                    captureReport[category].scriptOnly += 1
+                    continue
+                end
+                captureReport[category].roots += 1
+                captureReport[category].visuals += visuals
                 table.insert(earlyGuiRoots,root)
                 earlySafeModeSnapshot[root] = root:GetChildren()
-                for _, instance in ipairs(root:GetDescendants()) do
+                for _, instance in ipairs(descendants) do
                     earlySafeModeSnapshot[instance] = instance:GetChildren()
                     if instance:IsA("LocalScript") then earlyGuiScripts[instance] = true end
                 end
             end
+        end
         end
     end
     if safeMode then
@@ -20636,6 +20662,12 @@ return function(options, options2)
             end
             earlySafeModeSnapshot = snapshot
             player:Kick("Saving in progress. Keep Roblox open until it finishes.")
+        end
+    end
+    for _, category in ipairs({"studiogui","modpanel"}) do
+        if (category == "studiogui" and studiogui) or (category == "modpanel" and modpanel) then
+            local result = captureReport[category]
+            warn(string.format("[vv:%s] captured %d GUI trees / %d visual objects; %d empty or script-only trees rejected",category,result.roots,result.visuals,result.scriptOnly))
         end
     end
     if not serializer then serializer = initializeSerializer() end
