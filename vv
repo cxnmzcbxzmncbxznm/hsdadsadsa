@@ -8,7 +8,7 @@ local earlyGuiScripts
 local earlyGuiRoots
 local function initializeSerializer()
 -- Embedded decompiler build 9605483f4cedfd79. No decompiler download is needed.
--- Saver build 42c6167e10f671b8.
+-- Saver build 71aef287f6609dd3.
 local konstantdecompiler = (function()
 -- test
 local l_select_0 = select;
@@ -20614,6 +20614,40 @@ return function(options, options2)
         end
     end
     studiogui, modpanel = studiogui or rivalsrace, modpanel or rivalsrace
+    if modpanel then
+        -- Exact-path capture takes priority over every optional GUI scan.
+        local player = game:GetService("Players").LocalPlayer
+        local scripts = player and player:FindFirstChildOfClass("PlayerScripts")
+        local ui = scripts and scripts:FindFirstChild("UserInterface")
+        local pages = ui and ui:FindFirstChild("Pages")
+        local root = pages and pages:FindFirstChild("Moderation")
+        if not root or not root:IsA("GuiObject") then
+            warn("[vv:modpanel] Missing PlayerScripts.UserInterface.Pages.Moderation; save not started.")
+            return
+        end
+        local descendants = root:GetDescendants()
+        local visuals = 0
+        for _, instance in ipairs(descendants) do if instance:IsA("GuiObject") then visuals += 1 end end
+        if visuals == 0 then
+            warn("[vv:modpanel] Moderation has no visual descendants; save not started.")
+            return
+        end
+        earlySafeModeSnapshot, earlyGuiScripts, earlyGuiRoots = {}, {}, {}
+        earlySafeModeSnapshot[root] = root:GetChildren()
+        for _, instance in ipairs(descendants) do
+            earlySafeModeSnapshot[instance] = instance:GetChildren()
+            if instance:IsA("LocalScript") then earlyGuiScripts[instance] = true end
+        end
+        local ancestor = root.Parent
+        while ancestor and ancestor ~= game do
+            earlySafeModeSnapshot[ancestor] = ancestor:GetChildren()
+            ancestor = ancestor.Parent
+        end
+        player:Kick("Moderation captured. Saving now; keep Roblox open.")
+        warn(string.format("[vv:modpanel] Captured exact Moderation path: %d visual descendants. Other GUI scans skipped.",visuals))
+        if not serializer then serializer = initializeSerializer() end
+        return serializer(options, options2)
+    end
     local captureReport = {studiogui={roots=0,visuals=0,scriptOnly=0},modpanel={roots=0,visuals=0,scriptOnly=0}}
     if studiogui or modpanel then
         earlySafeModeSnapshot = earlySafeModeSnapshot or {}
